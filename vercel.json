@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "cd frontend && npm ci && npm run build && cd ../backend && npm ci --omit=dev",
+  "buildCommand": "cd frontend && npm ci --include=dev && npm run build && cd ../backend && npm ci --omit=dev",
   "outputDirectory": "frontend/dist",
   "functions": {
     "api/[...all].js": {
