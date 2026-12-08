@@ -16,7 +16,7 @@ async function main() {
     try {
         const username = (await rl.question('Admin username: ')).trim();
         const displayName = (await rl.question('Admin display name: ')).trim();
-        const password = await rl.question('Admin password (min 12 chars): ');
+        const password = await rl.question('Admin password (min 8 chars): ');
 
         if (!username || !displayName) {
             throw new Error('Username and display name are required.');

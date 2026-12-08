@@ -138,8 +138,8 @@ export function Header() {
       setPwErr('Current password is required.');
       return;
     }
-    if (newPassword.length < 6) {
-      setPwErr('New password must be at least 6 characters.');
+    if (newPassword.length < 8) {
+      setPwErr('New password must be at least 8 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
