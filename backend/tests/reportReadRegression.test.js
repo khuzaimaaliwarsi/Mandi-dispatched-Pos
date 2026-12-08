@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readRefunds,readTripReport} from '../src/services/readModels.js';
+const row=(typeLabel,cashIn,cashOut,creditVoidAmount,ref,originalBill='purchase')=>({typeLabel,cashIn,cashOut,creditVoidAmount,ref,originalBill,displayRef:ref,payableCancelled:'0',receivableCancelled:'0'});
+const rows=[row('Expense Reversal','2000','0','2000','EREV-00001'),row('Supplier Refund Collection','1000','0','0','RCT-00009','RET-00002'),row('Equal-Value Exchange','0','0','1000','RET-00003'),row('Supplier Return','0','0','3000','RET-00002')];
+const db={async query(sql,args){assert.match(sql,/voucher_allocations/);assert.match(sql,/SUPPLIER_REFUND/);assert.match(sql,/r.mode='EXCHANGE'/);assert.deepEqual(args,['2026-12-01','2026-12-07']);return {rows:structuredClone(rows)};}};
+const range={from:'2026-12-01',to:'2026-12-07'};
+test('refund collection totals and filter mapping',async()=>{const all=await readRefunds(db,range);assert.equal(all.totals.cashIn,'3000.00');assert.equal(all.totals.creditVoidAmount,'6000.00');const result=await readRefunds(db,{...range,type:'receipt'});assert.equal(result.rows.length,1);assert.equal(result.totals.cashIn,'1000.00');assert.equal(result.rows[0].originalBill,'RET-00002');assert.equal((await readRefunds(db,{...range,type:'Equal-Value Exchange'})).rows.length,1);});
+test('trip retains UUID for navigation and business reference for display',async()=>{const r=await readTripReport({query:async(sql,args)=>{assert.match(sql,/d.display_code AS "displayRef"/);assert.match(sql,/d.display_code ILIKE/);assert.equal(args[3],'%TRP-00002%');return {rows:[{id:'internal-id',displayRef:'TRP-00002',purchaseCost:'40000',otherCost:'0',bardanaCost:'1500',netSaafiBikri:'0',hasSales:false}]};}},{...range,search:'TRP-00002'});assert.equal(r.rows[0].id,'internal-id');assert.equal(r.rows[0].displayRef,'TRP-00002');assert.equal(r.rows[0].totalCost,'41500.00');});

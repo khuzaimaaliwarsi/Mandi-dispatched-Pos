@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+logs/
+uploads/
+.env
+.env.*
+!.env.example
+*.log
+
+.env
+.env.*
+!.env.example

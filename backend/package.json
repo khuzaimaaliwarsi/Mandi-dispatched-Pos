@@ -1,0 +1,37 @@
+{
+  "name": "mandi-dispatch-erp-backend",
+  "version": "1.0.0",
+  "description": "Status: **Not started (Phase B/D pending final clean frontend approval)**",
+  "main": "index.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate:up": "node-pg-migrate up -m migrations --migrations-table pgmigrations",
+    "init:admin": "node src/scripts/initAdmin.js",
+    "test": "node --test tests/**/*.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@sparticuz/chromium": "158.0.0",
+    "argon2": "^0.45.2",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "decimal.js": "^10.6.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "node-pg-migrate": "^9.0.1",
+    "parse5": "7.3.0",
+    "pg": "^8.23.1",
+    "puppeteer-core": "25.19.0",
+    "zod": "^4.6.7"
+  },
+  "allowScripts": {
+    "argon2@0.45.2": true
+  }
+}

@@ -1,0 +1,44 @@
+/* Centralized design tokens from skills.md §1 & V33 blue-and-white ERP baseline */
+:root {
+  --erp-primary: #3569a8;
+  --erp-primary-hover: #24558f;
+  --erp-canvas: #f4f6f8;
+  --erp-surface: #ffffff;
+  --erp-ink: #172b40;
+  --erp-muted: #64748b;
+  --erp-border: #d7e0ea;
+  --erp-selection: #e8eff8;
+  --erp-success: #15803d;
+  --erp-success-soft: #ecfdf3;
+  --erp-warning: #b45309;
+  --erp-warning-soft: #fffbeb;
+  --erp-danger: #b42318;
+  --erp-danger-soft: #fef2f2;
+  --erp-sidebar-width: 264px;
+  --erp-radius-sm: 6px;
+  --erp-radius-md: 8px;
+  --erp-radius-lg: 10px;
+  --erp-shadow-sm: 0 1px 2px rgba(23, 43, 64, 0.04);
+
+  /* shadcn/ui compatible semantic variables */
+  --background: var(--erp-canvas);
+  --foreground: var(--erp-ink);
+  --card: var(--erp-surface);
+  --card-foreground: var(--erp-ink);
+  --popover: var(--erp-surface);
+  --popover-foreground: var(--erp-ink);
+  --primary: var(--erp-primary);
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: var(--erp-ink);
+  --muted: #f1f5f9;
+  --muted-foreground: var(--erp-muted);
+  --accent: var(--erp-selection);
+  --accent-foreground: var(--erp-primary-hover);
+  --destructive: var(--erp-danger);
+  --destructive-foreground: #ffffff;
+  --border: var(--erp-border);
+  --input: var(--erp-border);
+  --ring: var(--erp-primary);
+  --radius: 0.5rem;
+}

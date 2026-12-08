@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectPartyGeneralLedger} from '../src/services/partyGeneralLedger.js';
+const parties=[{id:'p',name:'Vendor',ledger_role:'Bardana Vendor'},{id:'c',name:'Client',ledger_role:'Bardana Customer'}];
+const row=(party_id,obligation_id,direction,action,amount,date,obligation_kind,source_code='REF')=>({party_id,obligation_id,direction,action,amount,date,obligation_kind,source_code});
+const events=[row('p','p1','AP','ORIGIN','10000','2026-12-05','BARDANA_PURCHASE'),row('p','p1','AP','SETTLEMENT','6000','2026-12-05','BARDANA_PURCHASE'),row('p','p1','AP','CREDIT','4000','2026-12-07','BARDANA_PURCHASE'),row('p','p2','AR','ORIGIN','1000','2026-12-07','SUPPLIER_REFUND'),row('p','p2','AR','SETTLEMENT','1000','2026-12-07','SUPPLIER_REFUND'),row('c','c1','AR','ORIGIN','1500','2026-12-07','POS_SALE','BINV-00009'),row('c','c1','AR','SETTLEMENT','1250','2026-12-07','POS_SALE')];
+const run=(filters={})=>projectPartyGeneralLedger(parties,events,{to:'2026-12-07',...filters});
+test('party projection preserves gross AR/AP and refund collection',()=>{const {rows,totals}=run();assert.equal(rows[0].returnsTotal,'5000.00');assert.equal(rows[0].grossReceived,'1000.00');assert.equal(rows[0].payable,'0.00');assert.equal(totals.receivable,'250.00');assert.equal(totals.payable,'0.00');assert.equal(rows[1].roleLabel,'Bardana Client');});
+test('period movements and prior balances are separate',()=>{const {rows}=run({from:'2026-12-07'});assert.equal(rows[0].openingNet,'-4000.00');assert.equal(rows[0].grossBilled,'0.00');assert.equal(rows[0].totalPaid,'0.00');assert.equal(run({to:'2026-12-06'}).totals.payable,'4000.00');});
+test('party, balance and reference filters recompute totals',()=>{assert.equal(run({search:'BINV-00009'}).rows.length,1);assert.equal(run({balanceType:'r'}).rows[0].id,'c');assert.equal(run({role:'Bardana Vendor'}).totals.receivable,'0.00');assert.equal(run({balanceType:'z'}).rows[0].id,'p');});

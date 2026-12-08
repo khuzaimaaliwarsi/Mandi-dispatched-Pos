@@ -1,0 +1,459 @@
+import { useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { erpService } from '@/services';
+import { todayKarachi } from '@/domain/dates';
+import { LEDGER_ROLES } from '@/app/navigation';
+import { PageHeader } from '@/components/shared/PageHeader';
+import { SectionPanel } from '@/components/shared/SectionPanel';
+import { FilterBar } from '@/components/shared/FilterBar';
+import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
+import { DataTable } from '@/components/shared/DataTable';
+import { MoneyCell } from '@/components/shared/MoneyCell';
+import { LoadingState } from '@/components/shared/LoadingState';
+import { SettlementDialog } from './SettlementDialog';
+import { PartyProfileDialog } from './PartyProfileDialog';
+import { PartyOpeningDialog } from './PartyOpeningDialog';
+import { PartyPaymentsDialog } from './PartyPaymentsDialog';
+import { Button } from '@/components/ui/button';
+import { formatPkr } from '@/lib/formatters';
+import { ErpIcon } from '@/components/shared/ErpIcon';
+import { usePrintableReport } from '@/hooks/usePrintableReport';
+
+export function PartyLedgerPage() {
+  const { partyId } = useParams();
+  const navigate = useNavigate();
+
+  const [dateRange, setDateRange] = useState({ from: '', to: todayKarachi() });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [paymentsOpen, setPaymentsOpen] = useState(false);
+  const [settlementConfig, setSettlementConfig] = useState(null);
+
+  const { data: statement, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['parties', 'statement', partyId, dateRange.from, dateRange.to],
+    queryFn: () => erpService.parties.getStatement(partyId, dateRange),
+  });
+
+  const printSpec = useMemo(() => {
+    if (!statement || isError) return null;
+    const p = statement.party;
+    const rMeta = LEDGER_ROLES.find((r) => r.internalType === p.type);
+    const rLabel = rMeta ? rMeta.label : p.type;
+    const rows = [
+      ['—', '—', '—', 'Balance forward', 0, 0, statement.balanceForwardLabel, '—'],
+      ...statement.events.map((ev) => [
+        ev.date,
+        ev.displayRef || ev.ref,
+        ev.displayDocRef || ev.docRef,
+        ev.desc,
+        Number(ev.dr || 0),
+        Number(ev.cr || 0),
+        ev.runningLabel,
+        ev.voided ? '0.00 (Voided)' : ev.currentDue !== null ? Number(ev.currentDue || 0) : '—',
+      ]),
+    ];
+    return {
+      title: `${p.name} — Party Statement`,
+      sheetName: 'Party Statement',
+      exportFilename: `party-statement-${p.id}.xlsx`,
+      description: `Account statement · ${rLabel} · PKR`,
+      orientation: 'landscape',
+      periodLabel: `${dateRange.from || 'All'} to ${dateRange.to} · PKR`,
+      filters: [{ label: 'Role', value: rLabel }],
+      summaryItems: [
+        {
+          label: 'Party / Business',
+          value: p.business ? `${p.name} · ${p.business}` : p.name,
+        },
+        { label: 'Phone', value: p.phone || '—' },
+        {
+          label: 'Receivable (as of To)',
+          value: `Rs. ${formatPkr(statement.balancesAsOfTo.receivable)}`,
+        },
+        {
+          label: 'Payable (as of To)',
+          value: `Rs. ${formatPkr(statement.balancesAsOfTo.payable)}`,
+        },
+        { label: 'Closing Balance', value: statement.closingLabel },
+      ],
+      headers: [
+        'Date',
+        'Reference',
+        'Invoice / Bill No.',
+        'Description',
+        'Debit',
+        'Credit',
+        'Running Balance',
+        'Bill Due Now',
+      ],
+      rows,
+      totalsRow: [
+        'Total',
+        '',
+        '',
+        'Closing balance',
+        Number(statement.periodDebit || 0),
+        Number(statement.periodCredit || 0),
+        statement.closingLabel,
+        Number(statement.totalCurrentDue || 0),
+      ],
+      numericColumns: [4, 5, 6, 7],
+      moneyColumns: [4, 5, 7],
+      footnote:
+        'Chronological party statement including opening balance, billed documents, credits, and settlements.',
+    };
+  }, [statement, isError, dateRange.from, dateRange.to]);
+
+  const { handlePrint, handleExportXlsx } = usePrintableReport(printSpec);
+
+  if (isError) return <SectionPanel title="Party ledger unavailable"><p className="text-red-700">{error?.message || 'Unable to reconcile ledger'}</p><Button onClick={() => refetch()}>Retry</Button></SectionPanel>;
+
+  if (isLoading) return <LoadingState label="Loading party statement..." />;
+
+  if (!statement) {
+    return (
+      <SectionPanel title="Party not found">
+        <Button onClick={() => navigate('/ledgers')}>Back to Party Ledgers</Button>
+      </SectionPanel>
+    );
+  }
+
+  const {
+    party,
+    balancesAsOfTo,
+    balanceForwardLabel,
+    events,
+    periodDebit,
+    periodCredit,
+    closingLabel,
+    totalCurrentDue,
+    carriedCount,
+  } = statement;
+
+  const roleMeta = LEDGER_ROLES.find((r) => r.internalType === party.type);
+  const roleLabel = roleMeta ? roleMeta.label : party.type;
+
+  const hasPayable = Number(balancesAsOfTo.payable) > 0.005;
+  const hasReceivable = Number(balancesAsOfTo.receivable) > 0.005;
+
+  const columns = [
+    { accessorKey: 'date', header: 'Date' },
+    {
+      accessorKey: 'ref',
+      header: 'Reference',
+      cell: ({ row }) => row.original.displayRef || row.original.ref,
+    },
+    {
+      accessorKey: 'docRef',
+      header: 'Invoice / bill no.',
+      cell: ({ row }) => row.original.displayDocRef || row.original.docRef,
+    },
+    { accessorKey: 'desc', header: 'Description' },
+    {
+      accessorKey: 'dr',
+      header: 'Debit',
+      meta: { numeric: true },
+      cell: ({ row }) => <MoneyCell value={row.original.dr} />,
+    },
+    {
+      accessorKey: 'cr',
+      header: 'Credit',
+      meta: { numeric: true },
+      cell: ({ row }) => <MoneyCell value={row.original.cr} />,
+    },
+    {
+      accessorKey: 'runningLabel',
+      header: 'Running balance',
+      meta: { numeric: true },
+    },
+    {
+      accessorKey: 'currentDue',
+      header: 'Bill due now',
+      meta: { numeric: true },
+      cell: ({ row }) =>
+        row.original.voided ? (
+          <span className="text-[11px] text-[var(--erp-muted)]">0.00 (Voided)</span>
+        ) : row.original.currentDue !== null ? (
+          <MoneyCell value={row.original.currentDue} />
+        ) : (
+          '—'
+        ),
+    },
+    {
+      id: 'actions',
+      header: 'Action',
+      cell: ({ row }) => {
+        const ev = row.original;
+        if (ev.id === 'BAL-FWD') return <span className="text-[var(--erp-muted)]">—</span>;
+        if (!ev.source || !ev.obligation) {
+          return ev.ref && ev.ref !== '—' ? (
+            <Button size="sm" onClick={() => navigate(`/documents/auto/${ev.ref}`)}>
+              Voucher
+            </Button>
+          ) : (
+            <span className="text-[var(--erp-muted)]">—</span>
+          );
+        }
+        const ob = ev.obligation;
+        const canSettle = !ob.anonymous && !ev.voided && Number(ev.currentDue || 0) > 0.005;
+        return (
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            {canSettle && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  setSettlementConfig({
+                    direction: ob.receipt ? 'RECEIPT' : 'PAY',
+                    scope: { type: 'SINGLE', obligationId: ob.id },
+                    title: `${ob.receipt ? 'Receive' : 'Pay'} — ${party.name}`,
+                    subtitle: `${ev.displayDocRef || ev.docRef || ob.ref} · ${ob.desc}`,
+                  })
+                }
+              >
+                {ob.receipt ? 'Receive' : 'Pay'}
+              </Button>
+            )}
+            {ob.tripId && (
+              <Button size="sm" onClick={() => navigate(`/trips/${ob.tripId}`)}>
+                Trip
+              </Button>
+            )}
+            {ob.docKind === 'Sale' ? (
+              <Button size="sm" onClick={() => navigate(`/bardana/invoices/${ob.ref}`)}>
+                Invoice
+              </Button>
+            ) : (
+              ob.sourceType !== 'Opening' && (
+                <Button size="sm" onClick={() => navigate(`/documents/auto/${ob.ref}`)}>
+                  Document
+                </Button>
+              )
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
+  // Prepend Balance Forward row for clean statement table
+  const tableRows = [
+    {
+      id: 'BAL-FWD',
+      date: '—',
+      ref: '—',
+      docRef: '—',
+      desc: 'Balance forward',
+      dr: '0.00',
+      cr: '0.00',
+      runningLabel: balanceForwardLabel,
+      currentDue: null,
+      source: false,
+    },
+    ...events,
+  ];
+
+  const totals = {
+    date: 'Total',
+    desc: 'Closing balance',
+    dr: formatPkr(periodDebit),
+    cr: formatPkr(periodCredit),
+    runningLabel: closingLabel,
+    currentDue: formatPkr(totalCurrentDue),
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={party.name}
+        description={`Account statement · ${roleLabel}`}
+        actions={
+          <>
+            <Button onClick={handleExportXlsx} className="no-print">
+              <ErpIcon name="file-spreadsheet" className="text-[13px]" />
+              <span>Excel (.xlsx)</span>
+            </Button>
+            <Button onClick={handlePrint} className="no-print">
+              <ErpIcon name="print" className="text-[13px]" />
+              <span>Print / PDF</span>
+            </Button>
+            <Button
+              onClick={() => navigate(roleMeta ? `/ledgers/type/${roleMeta.slug}` : '/ledgers')}
+            >
+              Back to directory
+            </Button>
+            <Button onClick={() => setProfileOpen(true)}>Profile / banks</Button>
+            <Button onClick={() => setOpeningOpen(true)}>Opening balance</Button>
+            {hasPayable && (
+              <Button
+                variant="primary"
+                onClick={() =>
+                  setSettlementConfig({
+                    direction: 'PAY',
+                    scope: { type: 'PARTY', partyId: party.id },
+                    title: `Pay All — ${party.name}`,
+                    subtitle: `${roleLabel} · Oldest-first or manual allocation`,
+                  })
+                }
+              >
+                Pay All
+              </Button>
+            )}
+            {hasReceivable && (
+              <Button
+                variant="primary"
+                onClick={() =>
+                  setSettlementConfig({
+                    direction: 'RECEIPT',
+                    scope: { type: 'PARTY', partyId: party.id },
+                    title: `Receive All — ${party.name}`,
+                    subtitle: `${roleLabel} · Oldest-first or manual allocation`,
+                  })
+                }
+              >
+                Receive All
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* Party Summary Strip */}
+      <SectionPanel>
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-[12.5px]">
+          <div className="md:col-span-2">
+            <div className="text-[11px] text-[var(--erp-muted)]">Name / Business</div>
+            <div className="font-semibold">
+              {party.name}
+              {party.business ? ` · ${party.business}` : ''}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Phone</div>
+            <div className="font-semibold">{party.phone || '—'}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Receivable (as of To)</div>
+            <div className="font-semibold tabular-nums">
+              Rs. {formatPkr(balancesAsOfTo.receivable)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Payable (as of To)</div>
+            <div className="font-semibold tabular-nums">
+              Rs. {formatPkr(balancesAsOfTo.payable)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Net Outstanding</div>
+            <div className="font-semibold tabular-nums">{balancesAsOfTo.outstandingLabel}</div>
+          </div>
+        </div>
+      </SectionPanel>
+
+      {/* Single Statement Table */}
+      <SectionPanel
+        title="Ledger statement"
+        bodyClassName="p-0"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => setPaymentsOpen(true)}>
+              See All Payments
+            </Button>
+          </div>
+        }
+      >
+        <FilterBar>
+          <DateRangeFilter from={dateRange.from} to={dateRange.to} onChange={setDateRange} />
+        </FilterBar>
+
+        {carriedCount > 0 && (
+          <div className="px-4 py-2.5 bg-[#f0f6f5] border-b border-[var(--erp-border)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#334e48]">
+            <span>
+              {carriedCount} earlier bill(s) predating <strong>{dateRange.from}</strong> still have
+              an open balance. Use Pay All / Receive All or select All dates to settle individually.
+            </span>
+            <Button size="sm" onClick={() => setDateRange({ from: '', to: todayKarachi() })}>
+              Show All Dates
+            </Button>
+          </div>
+        )}
+
+        <DataTable
+          columns={columns}
+          data={tableRows}
+          totalsRow={totals}
+          getRowId={(r) => r.id}
+          scrollLabel="Party ledger statement"
+        />
+
+        <div className="p-4 border-t border-[var(--erp-border)] flex flex-wrap items-center justify-between gap-3 bg-[#fafbfd]">
+          <p className="text-[11.5px] text-[var(--erp-muted)]">
+            Statement running balances respect selected dates; Bill due now and settlement actions
+            use current outstanding.
+          </p>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => setPaymentsOpen(true)}>
+              See All Payments
+            </Button>
+            {hasPayable && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  setSettlementConfig({
+                    direction: 'PAY',
+                    scope: { type: 'PARTY', partyId: party.id },
+                    title: `Pay All — ${party.name}`,
+                    subtitle: `${roleLabel} · Oldest-first or manual allocation`,
+                  })
+                }
+              >
+                Pay All
+              </Button>
+            )}
+            {hasReceivable && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  setSettlementConfig({
+                    direction: 'RECEIPT',
+                    scope: { type: 'PARTY', partyId: party.id },
+                    title: `Receive All — ${party.name}`,
+                    subtitle: `${roleLabel} · Oldest-first or manual allocation`,
+                  })
+                }
+              >
+                Receive All
+              </Button>
+            )}
+          </div>
+        </div>
+      </SectionPanel>
+
+      <PartyProfileDialog
+        key={party.id}
+        party={party}
+        open={profileOpen}
+        onOpenChange={setProfileOpen}
+      />
+
+      <PartyOpeningDialog
+        key={`op-${party.id}`}
+        party={party}
+        open={openingOpen}
+        onOpenChange={setOpeningOpen}
+      />
+
+      <PartyPaymentsDialog party={party} open={paymentsOpen} onOpenChange={setPaymentsOpen} />
+
+      <SettlementDialog
+        open={Boolean(settlementConfig)}
+        onOpenChange={(o) => !o && setSettlementConfig(null)}
+        {...settlementConfig}
+      />
+    </div>
+  );
+}

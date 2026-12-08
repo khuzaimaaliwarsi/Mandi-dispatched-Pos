@@ -1,0 +1,1579 @@
+import { useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2 } from 'lucide-react';
+import { erpService } from '@/services';
+import { buildTripCreatePayload } from '@/services/api/tripCreatePayload';
+import { D, add, mul, round2, sub, sumBy, toFixed2 } from '@/domain/money';
+import { calcPurchaseLine } from '@/domain/trips';
+import { allocateFromLots } from '@/domain/inventory';
+import { todayKarachi } from '@/domain/dates';
+import { PageHeader } from '@/components/shared/PageHeader';
+import { SectionPanel } from '@/components/shared/SectionPanel';
+import { ConfirmAction } from '@/components/shared/ConfirmAction';
+import { LoadingState } from '@/components/shared/LoadingState';
+import { PartySelectWithCreate } from '@/features/parties/PartySelectWithCreate';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { formatPkr } from '@/lib/formatters';
+import { cn } from '@/lib/utils';
+
+const STEPS = [
+  { key: 'goods', num: '01', title: 'Supplier & Commodity' },
+  { key: 'brokerage', num: '02', title: 'Brokerage' },
+  { key: 'info', num: '03', title: 'Trip Information' },
+  { key: 'expenses', num: '04', title: 'Trip Expenses' },
+  { key: 'bardana', num: '05', title: 'Bardana Usage' },
+  { key: 'summary', num: '06', title: 'Cost Summary' },
+];
+
+const EXPENSE_ROLE_OPTIONS = [
+  { role: 'Labour', label: 'Labour' },
+  { role: 'Selector', label: 'Selector' },
+  { role: 'Transporter', label: 'Transporter / Truck Rent' },
+  { role: 'Direct Vendor', label: 'Direct Vendor' },
+  { role: 'Other', label: 'Other Direct Cost' },
+];
+
+function createEmptyGoodLine(defaultUnit = { name: 'KG', kgPerUnit: 1 }) {
+  return {
+    localKey: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    supplierId: '',
+    billRef: '',
+    commodity: '',
+    variety: '',
+    entryUnit: defaultUnit.name,
+    kgPerUnit: defaultUnit.kgPerUnit,
+    entryQty: '',
+    entryRate: '',
+    payMode: 'unpaid',
+    paidAmount: '0.00',
+    paymentAccount: '',
+    brokerId: '',
+    brokerageRatePerKg: '0',
+    brokerPayMode: 'unpaid',
+    brokerPaidAmount: '0.00',
+    brokerPaymentAccount: '',
+  };
+}
+
+function createEmptyExpenseLine() {
+  return {
+    localKey: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    role: 'Labour',
+    type: 'Labour',
+    partyId: '',
+    details: '',
+    amount: '',
+    payMode: 'unpaid',
+    paidAmount: '0.00',
+    paymentAccount: '',
+  };
+}
+
+function createEmptyBardanaLine() {
+  return {
+    localKey: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    itemId: '',
+    sent: '',
+    used: '0',
+    back: '0',
+  };
+}
+
+function buildInitialDraft(existingTrip) {
+  if (!existingTrip) {
+    return {
+      date: todayKarachi(),
+      truck: '',
+      from: '',
+      to: '',
+      driver: '',
+      rdId: '',
+      notes: '',
+      position: 'At Store',
+      storeName: '',
+      storeOwner: '',
+      storeLocation: '',
+      storePhone: '',
+      dispatchDate: todayKarachi(),
+      dispatchTime: '09:00',
+      goods: [createEmptyGoodLine()],
+      expenses: [],
+      bardanaItems: [],
+    };
+  }
+
+  return {
+    date: existingTrip.date || todayKarachi(),
+    truck: existingTrip.truck || '',
+    from: existingTrip.from || '',
+    to: existingTrip.to || '',
+    driver: existingTrip.driver || '',
+    rdId: existingTrip.rd?.id || '',
+    notes: existingTrip.notes || '',
+    position:
+      existingTrip.status === 'Dispatched' || existingTrip.status === 'Arrived'
+        ? 'Direct Dispatch'
+        : 'At Store',
+    storeName: existingTrip.storeName || '',
+    storeOwner: existingTrip.storeOwner || '',
+    storeLocation: existingTrip.storeLocation || '',
+    storePhone: existingTrip.storePhone || '',
+    dispatchDate: existingTrip.dispatchDate || todayKarachi(),
+    dispatchTime: existingTrip.dispatchAt?.split('T')[1] || '09:00',
+    goods: (existingTrip.goods || []).map((g, i) => {
+      const calc = calcPurchaseLine(g);
+      const paid = sumBy(g.payments || [], (p) => p.amount || 0);
+      const bpaid = sumBy(g.bpay || [], (p) => p.amount || 0);
+      return {
+        ...g,
+        localKey: g.id || `eg-${i}`,
+        preserveExistingPayments: true,
+        payMode: paid.eq(0) ? 'unpaid' : paid.gte(calc.purchaseAmount) ? 'full' : 'partial',
+        paidAmount: toFixed2(paid),
+        paymentAccount: g.payments?.[0]?.method || '',
+        brokerPayMode: bpaid.eq(0)
+          ? 'unpaid'
+          : bpaid.gte(calc.brokerageAmount)
+            ? 'full'
+            : 'partial',
+        brokerPaidAmount: toFixed2(bpaid),
+        brokerPaymentAccount: g.bpay?.[0]?.method || '',
+      };
+    }),
+    expenses: (existingTrip.expenses || []).map((e, i) => {
+      const paid = sumBy(e.payments || [], (p) => p.amount || 0);
+      return {
+        ...e,
+        localKey: e.id || `ee-${i}`,
+        preserveExistingPayments: true,
+        payMode: paid.eq(0) ? 'unpaid' : paid.gte(e.amount || 0) ? 'full' : 'partial',
+        paidAmount: toFixed2(paid),
+        paymentAccount: e.payments?.[0]?.method || '',
+      };
+    }),
+    bardanaItems: [],
+  };
+}
+
+export function AddTripPage() {
+  const { tripId } = useParams();
+  const isEdit = Boolean(tripId);
+  const navigate = useNavigate();
+
+  const { data: existingTrip, isLoading: loadingExisting } = useQuery({
+    queryKey: ['trips', 'detail', tripId],
+    queryFn: () => erpService.trips.get(tripId),
+    enabled: isEdit,
+  });
+
+  if (isEdit && loadingExisting) {
+    return <LoadingState label="Loading trip details..." />;
+  }
+
+  if (isEdit && existingTrip?.status === 'Closed') {
+    return (
+      <SectionPanel title="Trip is closed">
+        <p className="text-[13px] text-[var(--erp-muted)]">
+          Closed trips cannot be edited. You can still view the statement and post settlements.
+        </p>
+        <Button className="mt-3" onClick={() => navigate(`/trips/${tripId}`)}>
+          Back to Trip Statement
+        </Button>
+      </SectionPanel>
+    );
+  }
+
+  return (
+    <TripWizardForm
+      key={tripId || 'new'}
+      tripId={tripId}
+      isEdit={isEdit}
+      lockRegistrationDate={Boolean(
+        isEdit && ['Dispatched', 'Arrived', 'Closed'].includes(existingTrip?.status)
+      )}
+      initialDraft={buildInitialDraft(existingTrip)}
+    />
+  );
+}
+
+function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [stepIndex, setStepIndex] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+
+  const { data: nextId } = useQuery({
+    queryKey: ['trips', 'nextId'],
+    queryFn: () => erpService.trips.getNextId(),
+    enabled: !isEdit,
+  });
+
+  const { data: units = [] } = useQuery({
+    queryKey: ['settings', 'units', 'commodity-active'],
+    queryFn: () => erpService.settings.getUnits({ commodityOnly: true, activeOnly: true }),
+  });
+
+  const { data: liquidityAccounts = [] } = useQuery({
+    queryKey: ['finance', 'liquidity'],
+    queryFn: () => erpService.finance.listLiquidityAccounts(),
+  });
+
+  const { data: stockItems = [] } = useQuery({
+    queryKey: ['inventory', 'itemsWithStock'],
+    queryFn: () => erpService.inventory.listItemsWithStock(todayKarachi()),
+  });
+
+  const [draft, setDraft] = useState(initialDraft);
+  const [createRequestKey] = useState(() => crypto.randomUUID());
+
+  const { data: warehouseLotsMap = {} } = useQuery({
+    queryKey: ['inventory', 'lotsMap', draft.date],
+    queryFn: () => erpService.inventory.listWarehouseLotsMap(draft.date || todayKarachi()),
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: (payload) =>
+      isEdit ? erpService.trips.update(tripId, payload) : erpService.trips.create(payload),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ['trips'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      navigate(`/trips/${saved.id || saved.documentId}`);
+    },
+    onError: (err) => {
+      setErrorMsg([err.message || 'Unable to save trip.', ...Object.entries(err.fieldErrors || {}).map(([key, value]) => `${key}: ${value}`)].join(' | '));
+    },
+  });
+
+  const summary = useMemo(() => {
+    let totalWeightKg = D(0);
+    let goodsTotal = D(0);
+    let goodsPaid = D(0);
+    let brokerTotal = D(0);
+    let brokerPaid = D(0);
+
+    for (const g of draft.goods) {
+      const qty = Number(g.entryQty || 0);
+      const rate = Number(g.entryRate || 0);
+      if (qty > 0 && rate >= 0) {
+        const calc = calcPurchaseLine(g);
+        totalWeightKg = add(totalWeightKg, calc.weightKg);
+        goodsTotal = add(goodsTotal, calc.purchaseAmount);
+        brokerTotal = add(brokerTotal, calc.brokerageAmount);
+      }
+      goodsPaid = add(
+        goodsPaid,
+        g.payMode === 'full' ? calcPurchaseLine(g).purchaseAmount : g.paidAmount || 0
+      );
+      brokerPaid = add(
+        brokerPaid,
+        g.brokerPayMode === 'full' ? calcPurchaseLine(g).brokerageAmount : g.brokerPaidAmount || 0
+      );
+    }
+
+    let expensesTotal = D(0);
+    let expensesPaid = D(0);
+    for (const ex of draft.expenses) {
+      const amt = round2(ex.amount || 0);
+      expensesTotal = add(expensesTotal, amt);
+      expensesPaid = add(expensesPaid, ex.payMode === 'full' ? amt : ex.paidAmount || 0);
+    }
+
+    let bardanaConsumedCost = D(0);
+    const clonedLotsByItem = {};
+    const effectiveDate = draft.date || todayKarachi();
+    for (const b of draft.bardanaItems) {
+      const used = Number(b.used || 0);
+      if (!b.itemId || used <= 0) continue;
+      if (!clonedLotsByItem[b.itemId]) {
+        const src = warehouseLotsMap[b.itemId]?.lots || [];
+        clonedLotsByItem[b.itemId] = src.map((l) => ({ ...l, qty: Number(l.qty || 0) }));
+      }
+      try {
+        const allocs = allocateFromLots(clonedLotsByItem[b.itemId], used, effectiveDate);
+        for (const a of allocs) {
+          bardanaConsumedCost = add(bardanaConsumedCost, a.cost);
+          const targetLot = clonedLotsByItem[b.itemId].find((l) => l.id === a.id);
+          if (targetLot) targetLot.qty -= a.qty;
+        }
+      } catch {
+        const item = stockItems.find((x) => x.id === b.itemId);
+        if (item) {
+          bardanaConsumedCost = add(
+            bardanaConsumedCost,
+            mul(used, item.nextUnitCost || item.avgCost || item.cost || 0)
+          );
+        }
+      }
+    }
+
+    const totalCost = round2(
+      add(add(add(goodsTotal, brokerTotal), expensesTotal), bardanaConsumedCost)
+    );
+    const externalPaid = round2(add(add(goodsPaid, brokerPaid), expensesPaid));
+    const rawPayable = sub(add(add(goodsTotal, brokerTotal), expensesTotal), externalPaid);
+    const externalPayable = rawPayable.lt(0) ? D(0) : round2(rawPayable);
+
+    return {
+      totalWeightKg: totalWeightKg.toFixed(2),
+      goodsTotal: toFixed2(goodsTotal),
+      brokerTotal: toFixed2(brokerTotal),
+      expensesTotal: toFixed2(expensesTotal),
+      bardanaConsumedCost: toFixed2(bardanaConsumedCost),
+      totalCost: toFixed2(totalCost),
+      externalPaid: toFixed2(externalPaid),
+      externalPayable: toFixed2(externalPayable),
+    };
+  }, [draft, stockItems, warehouseLotsMap]);
+
+  const updateGoodLine = (idx, patch) => {
+    setDraft((prev) => {
+      const goods = [...prev.goods];
+      goods[idx] = { ...goods[idx], ...patch };
+      return { ...prev, goods };
+    });
+  };
+
+  const addSameSupplierLine = (sourceLine) => {
+    setDraft((prev) => ({
+      ...prev,
+      goods: [
+        ...prev.goods,
+        {
+          ...createEmptyGoodLine(units[0]),
+          supplierId: sourceLine.supplierId,
+        },
+      ],
+    }));
+  };
+
+  const updateExpenseLine = (idx, patch) => {
+    setDraft((prev) => {
+      const expenses = [...prev.expenses];
+      expenses[idx] = { ...expenses[idx], ...patch };
+      return { ...prev, expenses };
+    });
+  };
+
+  const updateBardanaLine = (idx, patch) => {
+    setDraft((prev) => {
+      const bardanaItems = [...prev.bardanaItems];
+      bardanaItems[idx] = { ...bardanaItems[idx], ...patch };
+      return { ...prev, bardanaItems };
+    });
+  };
+
+  const validateStep = (idx) => {
+    setErrorMsg('');
+    if (idx === 0) {
+      if (!draft.goods.length) {
+        setErrorMsg('Add at least one commodity purchase line.');
+        return false;
+      }
+      for (let i = 0; i < draft.goods.length; i += 1) {
+        const g = draft.goods[i];
+        const qty = Number(g.entryQty);
+        const rate = Number(g.entryRate);
+        if (
+          !String(g.commodity || '').trim() ||
+          !Number.isFinite(qty) ||
+          qty <= 0 ||
+          !Number.isFinite(rate) ||
+          rate < 0
+        ) {
+          setErrorMsg(`Line #${i + 1}: Enter commodity name, positive quantity, and valid rate.`);
+          return false;
+        }
+        const calc = calcPurchaseLine(g);
+        const paid = g.payMode === 'full' ? D(calc.purchaseAmount) : round2(g.paidAmount || 0);
+        if (paid.lt(0) || paid.gt(calc.purchaseAmount)) {
+          setErrorMsg(`Line #${i + 1}: Paid amount cannot exceed purchase amount.`);
+          return false;
+        }
+        if (sub(calc.purchaseAmount, paid).gt(0) && !g.supplierId) {
+          setErrorMsg(
+            `Line #${i + 1}: Named supplier is required for unpaid or partial purchases.`
+          );
+          return false;
+        }
+        if (paid.gt(0) && !g.paymentAccount) {
+          setErrorMsg(`Line #${i + 1}: Select cash/bank account for supplier payment.`);
+          return false;
+        }
+      }
+    }
+
+    if (idx === 1) {
+      for (let i = 0; i < draft.goods.length; i += 1) {
+        const g = draft.goods[i];
+        const brokRate = Number(g.brokerageRatePerKg || 0);
+        if (!Number.isFinite(brokRate) || brokRate < 0) {
+          setErrorMsg(`Brokerage line #${i + 1}: Enter a non-negative rate per KG.`);
+          return false;
+        }
+        const calc = calcPurchaseLine(g);
+        if (D(calc.brokerageAmount).gt(0) && !g.brokerId) {
+          setErrorMsg(`Brokerage line #${i + 1}: Select a broker when brokerage > 0.`);
+          return false;
+        }
+        const bpaid =
+          g.brokerPayMode === 'full' ? D(calc.brokerageAmount) : round2(g.brokerPaidAmount || 0);
+        if (bpaid.lt(0) || bpaid.gt(calc.brokerageAmount)) {
+          setErrorMsg(`Brokerage line #${i + 1}: Paid amount cannot exceed brokerage.`);
+          return false;
+        }
+        if (bpaid.gt(0) && !g.brokerPaymentAccount) {
+          setErrorMsg(`Brokerage line #${i + 1}: Select cash/bank account for broker payment.`);
+          return false;
+        }
+      }
+    }
+
+    if (idx === 2) {
+      if (!draft.truck.trim() || !draft.from.trim() || !draft.to.trim() || !draft.date) {
+        setErrorMsg(
+          'Registration date, truck registration, origin city, and destination city are required.'
+        );
+        return false;
+      }
+      if (draft.position === 'At Store' && !draft.storeName.trim()) {
+        setErrorMsg('Enter holding store name.');
+        return false;
+      }
+      if (draft.position === 'Direct Dispatch' && (!draft.dispatchDate || !draft.dispatchTime)) {
+        setErrorMsg('Enter actual departure date and time for Direct Dispatch.');
+        return false;
+      }
+    }
+
+    if (idx === 3) {
+      for (let i = 0; i < draft.expenses.length; i += 1) {
+        const ex = draft.expenses[i];
+        const amt = round2(ex.amount || 0);
+        if (amt.lte(0)) {
+          setErrorMsg(`Expense #${i + 1}: Amount must be greater than zero.`);
+          return false;
+        }
+        const paid = ex.payMode === 'full' ? amt : round2(ex.paidAmount || 0);
+        if (paid.lt(0) || paid.gt(amt)) {
+          setErrorMsg(`Expense #${i + 1}: Paid amount cannot exceed expense amount.`);
+          return false;
+        }
+        if (sub(amt, paid).gt(0) && !ex.partyId) {
+          setErrorMsg(`Expense #${i + 1}: Named party is required for unpaid or partial expense.`);
+          return false;
+        }
+        if (paid.gt(0) && !ex.paymentAccount) {
+          setErrorMsg(`Expense #${i + 1}: Select cash/bank account for expense payment.`);
+          return false;
+        }
+      }
+    }
+
+    if (idx === 4) {
+      const requestedByItem = new Map();
+      for (let i = 0; i < draft.bardanaItems.length; i += 1) {
+        const b = draft.bardanaItems[i];
+        const sent = Number(b.sent || 0);
+        const used = Number(b.used || 0);
+        const back = Number(b.back || 0);
+        if (!b.itemId && sent === 0) continue;
+        if (
+          !b.itemId ||
+          !Number.isInteger(sent) ||
+          sent <= 0 ||
+          !Number.isInteger(used) ||
+          used < 0 ||
+          !Number.isInteger(back) ||
+          back < 0
+        ) {
+          setErrorMsg(`Bardana line #${i + 1}: Select item and enter whole piece quantities.`);
+          return false;
+        }
+        if (used + back > sent) {
+          setErrorMsg(`Bardana line #${i + 1}: Consumed + returned cannot exceed issued quantity.`);
+          return false;
+        }
+        requestedByItem.set(b.itemId, (requestedByItem.get(b.itemId) || 0) + sent);
+      }
+      for (const [itemId, totalSent] of requestedByItem.entries()) {
+        const item = stockItems.find((x) => x.id === itemId);
+        if (!item || totalSent > item.availableQty) {
+          setErrorMsg(
+            `Insufficient eligible warehouse stock for ${item?.name || 'selected item'}.`
+          );
+          return false;
+        }
+      }
+    }
+
+    return true;
+  };
+
+  const goNext = () => {
+    if (!validateStep(stepIndex)) return;
+    setStepIndex((i) => Math.min(STEPS.length - 1, i + 1));
+  };
+
+  const handleSaveTrip = () => {
+    for (let i = 0; i < STEPS.length - 1; i += 1) {
+      if (!validateStep(i)) {
+        setStepIndex(i);
+        return;
+      }
+    }
+
+    const payload = {
+      ...draft,
+      goods: draft.goods.map((g) => {
+        const calc = calcPurchaseLine(g);
+        const paidAmount =
+          g.payMode === 'full'
+            ? calc.purchaseAmount
+            : g.payMode === 'unpaid'
+              ? '0.00'
+              : toFixed2(g.paidAmount || 0);
+        const brokerPaidAmount =
+          g.brokerPayMode === 'full'
+            ? calc.brokerageAmount
+            : g.brokerPayMode === 'unpaid'
+              ? '0.00'
+              : toFixed2(g.brokerPaidAmount || 0);
+        return {
+          ...g,
+          paidAmount,
+          brokerPaidAmount,
+        };
+      }),
+      expenses: draft.expenses.map((ex) => ({
+        ...ex,
+        paidAmount:
+          ex.payMode === 'full'
+            ? toFixed2(ex.amount || 0)
+            : ex.payMode === 'unpaid'
+              ? '0.00'
+              : toFixed2(ex.paidAmount || 0),
+      })),
+    };
+
+    try {
+      saveMutation.mutate(isEdit ? payload : buildTripCreatePayload(payload, units, liquidityAccounts, createRequestKey));
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const displayTripId = isEdit ? tripId : nextId || 'TRP-NEW';
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={isEdit ? `Edit Trip — ${displayTripId}` : `Add Trip — ${displayTripId}`}
+        description="Complete commodity purchase, brokerage, dispatch details, direct expenses, and Bardana usage."
+        actions={
+          <Button variant="default" onClick={() => setCancelConfirmOpen(true)}>
+            Cancel
+          </Button>
+        }
+      />
+
+      {/* 6-step navigation bar */}
+      <div className="flex gap-1.5 overflow-x-auto bg-[var(--erp-surface)] border border-[var(--erp-border)] rounded-[8px] p-1.5">
+        {STEPS.map((s, idx) => {
+          const active = idx === stepIndex;
+          return (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => {
+                if (idx <= stepIndex || validateStep(stepIndex)) {
+                  setErrorMsg('');
+                  setStepIndex(idx);
+                }
+              }}
+              className={cn(
+                'flex-1 min-w-[130px] text-left rounded-[6px] px-3 py-2 transition-colors cursor-pointer border',
+                active
+                  ? 'bg-[var(--erp-selection)] text-[var(--erp-primary-hover)] border-[#c9d9ed]'
+                  : 'bg-[#f6f8f9] text-[#58666f] border-transparent hover:bg-[#edf2f7]'
+              )}
+            >
+              <span
+                className={cn(
+                  'block text-[10px] font-semibold mb-0.5',
+                  active ? 'text-[var(--erp-primary)]' : 'text-[#89969d]'
+                )}
+              >
+                STEP {s.num}
+              </span>
+              <span className="block text-[12px] font-semibold truncate">{s.title}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-[#f2d3d3] bg-[var(--erp-danger-soft)] px-4 py-2.5 text-[12.5px] font-medium text-[var(--erp-danger)]"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {/* STEP 1: Supplier & Commodity */}
+      {stepIndex === 0 && (
+        <SectionPanel
+          title="01 — Supplier & Commodity Purchase"
+          subtitle="Add commodity purchase lines against this trip. Quantity and unit rate auto-convert to KG."
+          actions={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  goods: [...prev.goods, createEmptyGoodLine(units[0])],
+                }))
+              }
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Commodity Line</span>
+            </Button>
+          }
+        >
+          <div className="space-y-4">
+            {draft.goods.map((g, idx) => {
+              const calc = calcPurchaseLine(g);
+              const paid =
+                g.payMode === 'full' ? D(calc.purchaseAmount) : round2(g.paidAmount || 0);
+              const goodsOverpaid = paid.lt(0) || paid.gt(calc.purchaseAmount);
+              const rawDue = sub(calc.purchaseAmount, paid);
+              const due = rawDue.lt(0) ? D(0) : rawDue;
+
+              return (
+                <div
+                  key={g.localKey}
+                  className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-[13px] text-[var(--erp-ink)]">
+                      Commodity Line #{idx + 1}
+                    </strong>
+                    <div className="flex items-center gap-2">
+                      {g.supplierId && (
+                        <Button size="sm" onClick={() => addSameSupplierLine(g)}>
+                          + Same Supplier Item
+                        </Button>
+                      )}
+                      {draft.goods.length > 1 && (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              goods: prev.goods.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <Label>Supplier {due.gt(0) ? '*' : '(optional if paid in full)'}</Label>
+                      <PartySelectWithCreate
+                        role="Supplier"
+                        value={g.supplierId}
+                        onChange={(id) => updateGoodLine(idx, { supplierId: id })}
+                        placeholder="Select supplier..."
+                      />
+                    </div>
+                    <div>
+                      <Label>Commodity *</Label>
+                      <Input
+                        value={g.commodity}
+                        onChange={(e) => updateGoodLine(idx, { commodity: e.target.value })}
+                        placeholder="e.g. Potato (Red), Onion"
+                      />
+                    </div>
+                    <div>
+                      <Label>Variety / Bill Ref</Label>
+                      <Input
+                        value={g.billRef}
+                        onChange={(e) => updateGoodLine(idx, { billRef: e.target.value })}
+                        placeholder="Supplier bill / lot ref"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    <div>
+                      <Label>Measurement Unit</Label>
+                      <Select
+                        value={g.entryUnit}
+                        onChange={(e) => {
+                          const u = units.find((x) => x.name === e.target.value);
+                          updateGoodLine(idx, {
+                            entryUnit: e.target.value,
+                            kgPerUnit: u ? u.kgPerUnit : 1,
+                          });
+                        }}
+                      >
+                        {units.map((u) => (
+                          <option key={u.id} value={u.name}>
+                            {u.name} ({u.kgPerUnit} KG)
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Quantity *</Label>
+                      <Input
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={g.entryQty}
+                        onChange={(e) => updateGoodLine(idx, { entryQty: e.target.value })}
+                        placeholder="0"
+                      />
+                    </div>
+                    <div>
+                      <Label>Rate / {g.entryUnit} *</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={g.entryRate}
+                        onChange={(e) => updateGoodLine(idx, { entryRate: e.target.value })}
+                        placeholder="0.00"
+                      />
+                    </div>
+                    <div>
+                      <Label>Converted Weight</Label>
+                      <Input value={`${calc.weightKg} KG`} readOnly />
+                    </div>
+                    <div>
+                      <Label>Purchase Amount (PKR)</Label>
+                      <Input value={formatPkr(calc.purchaseAmount)} readOnly />
+                    </div>
+                  </div>
+
+                  {/* Staged supplier payment */}
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-[var(--erp-border)]">
+                    <div>
+                      <Label>Supplier Payment</Label>
+                      <Select
+                        value={g.payMode}
+                        onChange={(e) => {
+                          const mode = e.target.value;
+                          updateGoodLine(idx, {
+                            payMode: mode,
+                            paidAmount:
+                              mode === 'full'
+                                ? calc.purchaseAmount
+                                : mode === 'unpaid'
+                                  ? '0.00'
+                                  : g.paidAmount,
+                          });
+                        }}
+                      >
+                        <option value="unpaid">Unpaid (Credit)</option>
+                        <option value="partial">Partial Payment</option>
+                        <option value="full">Paid in Full</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Paid Amount (PKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={
+                          g.payMode === 'full'
+                            ? calc.purchaseAmount
+                            : g.payMode === 'unpaid'
+                              ? '0.00'
+                              : g.paidAmount
+                        }
+                        readOnly={g.payMode !== 'partial'}
+                        onChange={(e) => updateGoodLine(idx, { paidAmount: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label>Cash / Bank Account</Label>
+                      <Select
+                        value={g.paymentAccount}
+                        disabled={g.payMode === 'unpaid'}
+                        onChange={(e) => updateGoodLine(idx, { paymentAccount: e.target.value })}
+                      >
+                        <option value="">Select account...</option>
+                        {liquidityAccounts.map((acc) => (
+                          <option key={acc.id} value={acc.label}>
+                            {acc.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Remaining Payable</Label>
+                      <Input value={`Rs. ${formatPkr(due)}`} readOnly />
+                      {goodsOverpaid && (
+                        <p className="text-[11px] text-[var(--erp-danger)] font-medium mt-1">
+                          Paid amount cannot exceed purchase amount (Rs.{' '}
+                          {formatPkr(calc.purchaseAmount)}).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </SectionPanel>
+      )}
+
+      {/* STEP 2: Brokerage */}
+      {stepIndex === 1 && (
+        <SectionPanel
+          title="02 — Brokerage"
+          subtitle="Brokerage is calculated per KG independently from supplier payment locks. Zero brokerage is allowed without a broker."
+        >
+          <div className="space-y-4">
+            {draft.goods.map((g, idx) => {
+              const calc = calcPurchaseLine(g);
+              const bpaid =
+                g.brokerPayMode === 'full'
+                  ? D(calc.brokerageAmount)
+                  : round2(g.brokerPaidAmount || 0);
+              const brokerOverpaid = bpaid.lt(0) || bpaid.gt(calc.brokerageAmount);
+              const rawBdue = sub(calc.brokerageAmount, bpaid);
+              const bdue = rawBdue.lt(0) ? D(0) : rawBdue;
+
+              return (
+                <div
+                  key={g.localKey}
+                  className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <strong className="text-[13px] text-[var(--erp-ink)]">
+                      Line #{idx + 1}: {g.commodity || 'Commodity'} ({calc.weightKg} KG)
+                    </strong>
+                    <span className="text-[12px] font-semibold text-[var(--erp-primary-hover)]">
+                      Brokerage: Rs. {formatPkr(calc.brokerageAmount)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <Label>
+                        Broker {D(calc.brokerageAmount).gt(0) ? '*' : '(optional if 0)'}
+                      </Label>
+                      <PartySelectWithCreate
+                        role="Broker"
+                        value={g.brokerId}
+                        onChange={(id) => updateGoodLine(idx, { brokerId: id })}
+                        placeholder="Select broker..."
+                      />
+                    </div>
+                    <div>
+                      <Label>Brokerage / KG (PKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={g.brokerageRatePerKg}
+                        onChange={(e) =>
+                          updateGoodLine(idx, { brokerageRatePerKg: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <Label>Calculated Brokerage (PKR)</Label>
+                      <Input value={formatPkr(calc.brokerageAmount)} readOnly />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-[var(--erp-border)]">
+                    <div>
+                      <Label>Broker Payment</Label>
+                      <Select
+                        value={g.brokerPayMode}
+                        onChange={(e) => {
+                          const mode = e.target.value;
+                          updateGoodLine(idx, {
+                            brokerPayMode: mode,
+                            brokerPaidAmount:
+                              mode === 'full'
+                                ? calc.brokerageAmount
+                                : mode === 'unpaid'
+                                  ? '0.00'
+                                  : g.brokerPaidAmount,
+                          });
+                        }}
+                      >
+                        <option value="unpaid">Unpaid</option>
+                        <option value="partial">Partial</option>
+                        <option value="full">Paid in Full</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Paid Amount (PKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={
+                          g.brokerPayMode === 'full'
+                            ? calc.brokerageAmount
+                            : g.brokerPayMode === 'unpaid'
+                              ? '0.00'
+                              : g.brokerPaidAmount
+                        }
+                        readOnly={g.brokerPayMode !== 'partial'}
+                        onChange={(e) => updateGoodLine(idx, { brokerPaidAmount: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label>Cash / Bank Account</Label>
+                      <Select
+                        value={g.brokerPaymentAccount}
+                        disabled={g.brokerPayMode === 'unpaid'}
+                        onChange={(e) =>
+                          updateGoodLine(idx, { brokerPaymentAccount: e.target.value })
+                        }
+                      >
+                        <option value="">Select account...</option>
+                        {liquidityAccounts.map((acc) => (
+                          <option key={acc.id} value={acc.label}>
+                            {acc.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Broker Payable</Label>
+                      <Input value={`Rs. ${formatPkr(bdue)}`} readOnly />
+                      {brokerOverpaid && (
+                        <p className="text-[11px] text-[var(--erp-danger)] font-medium mt-1">
+                          Paid amount cannot exceed brokerage (Rs. {formatPkr(calc.brokerageAmount)}
+                          ).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </SectionPanel>
+      )}
+
+      {/* STEP 3: Trip Information */}
+      {stepIndex === 2 && (
+        <SectionPanel
+          title="03 — Trip Information & Initial Position"
+          subtitle="Specify truck, route, RD account, and whether the trip is held at store or directly dispatched."
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <Label>Trip ID</Label>
+                <Input value={displayTripId} readOnly />
+              </div>
+              <div>
+                <Label>Registration Date *</Label>
+                <Input
+                  type="date"
+                  value={draft.date}
+                  readOnly={lockRegistrationDate}
+                  disabled={lockRegistrationDate}
+                  onChange={(e) => {
+                    if (!lockRegistrationDate) setDraft((p) => ({ ...p, date: e.target.value }));
+                  }}
+                />
+              </div>
+              <div>
+                <Label>Truck Registration *</Label>
+                <Input
+                  value={draft.truck}
+                  onChange={(e) => setDraft((p) => ({ ...p, truck: e.target.value }))}
+                  placeholder="e.g. LES-4412"
+                />
+              </div>
+              <div>
+                <Label>Origin City *</Label>
+                <Input
+                  value={draft.from}
+                  onChange={(e) => setDraft((p) => ({ ...p, from: e.target.value }))}
+                  placeholder="e.g. Multan"
+                />
+              </div>
+              <div>
+                <Label>Destination City *</Label>
+                <Input
+                  value={draft.to}
+                  onChange={(e) => setDraft((p) => ({ ...p, to: e.target.value }))}
+                  placeholder="e.g. Karachi"
+                />
+              </div>
+              <div>
+                <Label>Driver Name</Label>
+                <Input
+                  value={draft.driver}
+                  onChange={(e) => setDraft((p) => ({ ...p, driver: e.target.value }))}
+                  placeholder="Optional"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <Label>RD (Destination Selling Party)</Label>
+                <PartySelectWithCreate
+                  role="Receiver"
+                  value={draft.rdId}
+                  onChange={(id) => setDraft((p) => ({ ...p, rdId: id }))}
+                  placeholder="Select RD (required before Saafi Bikri)..."
+                />
+              </div>
+              <div>
+                <Label>Trip Notes</Label>
+                <Input
+                  value={draft.notes}
+                  onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional remarks"
+                />
+              </div>
+            </div>
+
+            {/* Position cards matching V33 .trip23-choice */}
+            <div>
+              <Label>Initial Truck Position *</Label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+                <button
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, position: 'At Store' }))}
+                  className={cn(
+                    'text-left p-4 rounded-[8px] border transition-colors cursor-pointer',
+                    draft.position === 'At Store'
+                      ? 'bg-[var(--erp-selection)] border-[var(--erp-primary)] ring-1 ring-[var(--erp-primary)]'
+                      : 'bg-[var(--erp-surface)] border-[var(--erp-border)] hover:bg-[#f8fafc]'
+                  )}
+                >
+                  <div className="font-semibold text-[13px] text-[var(--erp-ink)]">
+                    At Store / Holding
+                  </div>
+                  <div className="text-[12px] text-[var(--erp-muted)] mt-1">
+                    Commodity is held at a local store or cold storage before departure.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, position: 'Direct Dispatch' }))}
+                  className={cn(
+                    'text-left p-4 rounded-[8px] border transition-colors cursor-pointer',
+                    draft.position === 'Direct Dispatch'
+                      ? 'bg-[var(--erp-selection)] border-[var(--erp-primary)] ring-1 ring-[var(--erp-primary)]'
+                      : 'bg-[var(--erp-surface)] border-[var(--erp-border)] hover:bg-[#f8fafc]'
+                  )}
+                >
+                  <div className="font-semibold text-[13px] text-[var(--erp-ink)]">
+                    Direct Dispatch
+                  </div>
+                  <div className="text-[12px] text-[var(--erp-muted)] mt-1">
+                    Truck has departed immediately with actual departure date and time.
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {draft.position === 'At Store' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd]">
+                <div>
+                  <Label>Store Name *</Label>
+                  <Input
+                    value={draft.storeName}
+                    onChange={(e) => setDraft((p) => ({ ...p, storeName: e.target.value }))}
+                    placeholder="Cold store / godown name"
+                  />
+                </div>
+                <div>
+                  <Label>Store Owner</Label>
+                  <Input
+                    value={draft.storeOwner}
+                    onChange={(e) => setDraft((p) => ({ ...p, storeOwner: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label>Store Location</Label>
+                  <Input
+                    value={draft.storeLocation}
+                    onChange={(e) => setDraft((p) => ({ ...p, storeLocation: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label>Store Contact</Label>
+                  <Input
+                    value={draft.storePhone}
+                    onChange={(e) => setDraft((p) => ({ ...p, storePhone: e.target.value }))}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd]">
+                <div>
+                  <Label>Actual Departure Date *</Label>
+                  <Input
+                    type="date"
+                    value={draft.dispatchDate}
+                    onChange={(e) => setDraft((p) => ({ ...p, dispatchDate: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label>Actual Departure Time *</Label>
+                  <Input
+                    type="time"
+                    value={draft.dispatchTime}
+                    onChange={(e) => setDraft((p) => ({ ...p, dispatchTime: e.target.value }))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </SectionPanel>
+      )}
+
+      {/* STEP 4: Trip Expenses */}
+      {stepIndex === 3 && (
+        <SectionPanel
+          title="04 — Direct Trip Expenses"
+          subtitle="Add labour, selector, truck rent, and other direct trip costs. Do not enter general business overhead or own Bardana here."
+          actions={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  expenses: [...prev.expenses, createEmptyExpenseLine()],
+                }))
+              }
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Expense</span>
+            </Button>
+          }
+        >
+          {draft.expenses.length === 0 ? (
+            <p className="text-[12.5px] text-[var(--erp-muted)] py-6 text-center">
+              No direct trip expenses added yet. Click &quot;Add Expense&quot; or continue to
+              Bardana Usage.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {draft.expenses.map((ex, idx) => {
+                const amt = round2(ex.amount || 0);
+                const paid = ex.payMode === 'full' ? amt : round2(ex.paidAmount || 0);
+                const expOverpaid = paid.lt(0) || paid.gt(amt);
+                const rawDue = sub(amt, paid);
+                const due = rawDue.lt(0) ? D(0) : rawDue;
+
+                return (
+                  <div
+                    key={ex.localKey}
+                    className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <strong className="text-[13px] text-[var(--erp-ink)]">
+                        Expense #{idx + 1}
+                      </strong>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            expenses: prev.expenses.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                      <div>
+                        <Label>Expense Role / Type</Label>
+                        <Select
+                          value={ex.role}
+                          onChange={(e) =>
+                            updateExpenseLine(idx, {
+                              role: e.target.value,
+                              type:
+                                EXPENSE_ROLE_OPTIONS.find((r) => r.role === e.target.value)
+                                  ?.label || e.target.value,
+                              partyId: '',
+                            })
+                          }
+                        >
+                          {EXPENSE_ROLE_OPTIONS.map((opt) => (
+                            <option key={opt.role} value={opt.role}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <Label>Party {due.gt(0) ? '*' : '(optional if paid in full)'}</Label>
+                        <PartySelectWithCreate
+                          role={ex.role}
+                          value={ex.partyId}
+                          onChange={(id) => updateExpenseLine(idx, { partyId: id })}
+                          placeholder="Select party..."
+                        />
+                      </div>
+                      <div>
+                        <Label>Amount (PKR) *</Label>
+                        <Input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={ex.amount}
+                          onChange={(e) => updateExpenseLine(idx, { amount: e.target.value })}
+                          placeholder="0.00"
+                        />
+                      </div>
+                      <div>
+                        <Label>Details</Label>
+                        <Input
+                          value={ex.details}
+                          onChange={(e) => updateExpenseLine(idx, { details: e.target.value })}
+                          placeholder="Optional narration"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-[var(--erp-border)]">
+                      <div>
+                        <Label>Payment Status</Label>
+                        <Select
+                          value={ex.payMode}
+                          onChange={(e) =>
+                            updateExpenseLine(idx, {
+                              payMode: e.target.value,
+                              paidAmount:
+                                e.target.value === 'full'
+                                  ? toFixed2(amt)
+                                  : e.target.value === 'unpaid'
+                                    ? '0.00'
+                                    : ex.paidAmount,
+                            })
+                          }
+                        >
+                          <option value="unpaid">Unpaid</option>
+                          <option value="partial">Partial</option>
+                          <option value="full">Paid in Full</option>
+                        </Select>
+                      </div>
+                      <div>
+                        <Label>Paid Amount (PKR)</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={
+                            ex.payMode === 'full'
+                              ? toFixed2(amt)
+                              : ex.payMode === 'unpaid'
+                                ? '0.00'
+                                : ex.paidAmount
+                          }
+                          readOnly={ex.payMode !== 'partial'}
+                          onChange={(e) => updateExpenseLine(idx, { paidAmount: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <Label>Cash / Bank Account</Label>
+                        <Select
+                          value={ex.paymentAccount}
+                          disabled={ex.payMode === 'unpaid'}
+                          onChange={(e) =>
+                            updateExpenseLine(idx, { paymentAccount: e.target.value })
+                          }
+                        >
+                          <option value="">Select account...</option>
+                          {liquidityAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.label}>
+                              {acc.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <Label>Payable</Label>
+                        <Input value={`Rs. ${formatPkr(due)}`} readOnly />
+                        {expOverpaid && (
+                          <p className="text-[11px] text-[var(--erp-danger)] font-medium mt-1">
+                            Paid amount cannot exceed expense (Rs. {formatPkr(amt)}).
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </SectionPanel>
+      )}
+
+      {/* STEP 5: Bardana Usage */}
+      {stepIndex === 4 && (
+        <SectionPanel
+          title="05 — Bardana Usage (Staged Until Save)"
+          subtitle="Allocate own Bardana from warehouse stock. Cancelling this wizard will not deduct inventory."
+          actions={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  bardanaItems: [...prev.bardanaItems, createEmptyBardanaLine()],
+                }))
+              }
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Bardana Item</span>
+            </Button>
+          }
+        >
+          {draft.bardanaItems.length === 0 ? (
+            <p className="text-[12.5px] text-[var(--erp-muted)] py-6 text-center">
+              No Bardana items staged. Click &quot;Add Bardana Item&quot; to issue bags from
+              warehouse stock, or continue to Cost Summary.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {draft.bardanaItems.map((b, idx) => {
+                const item = stockItems.find((x) => x.id === b.itemId);
+                const sent = Number(b.sent || 0);
+                const used = Number(b.used || 0);
+                const back = Number(b.back || 0);
+                const pending = Math.max(0, sent - used - back);
+                return (
+                  <div
+                    key={b.localKey}
+                    className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+                  >
+                    <div className="md:col-span-2">
+                      <Label>Bardana Item (Available)</Label>
+                      <Select
+                        value={b.itemId}
+                        onChange={(e) => updateBardanaLine(idx, { itemId: e.target.value })}
+                      >
+                        <option value="">Select Bardana item...</option>
+                        {stockItems.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.name} · {it.availableQty} pcs (Rs. {formatPkr(it.warehouseValue)})
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Issued (pcs) *</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={b.sent}
+                        onChange={(e) => updateBardanaLine(idx, { sent: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label>Consumed (pcs)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={b.used}
+                        onChange={(e) => updateBardanaLine(idx, { used: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label>Returned (pcs)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={b.back}
+                        onChange={(e) => updateBardanaLine(idx, { back: e.target.value })}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11.5px] text-[var(--erp-muted)]">
+                        <div>Avail: {item ? item.availableQty : '—'}</div>
+                        <div>Pending: {pending}</div>
+                      </div>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            bardanaItems: prev.bardanaItems.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </SectionPanel>
+      )}
+
+      {/* STEP 6: Cost Summary */}
+      {stepIndex === 5 && (
+        <SectionPanel
+          title="06 — Trip Cost Summary"
+          subtitle="Review all staged costs, payments, and weights before registering the trip. Saafi Bikri is recorded separately after dispatch/arrival."
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-[8px] border border-[var(--erp-border)] overflow-hidden">
+              <table className="w-full text-[12.5px] border-collapse tabular-nums">
+                <tbody>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Commodity purchase</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      Rs. {formatPkr(summary.goodsTotal)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Brokerage</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      Rs. {formatPkr(summary.brokerTotal)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Direct trip expenses</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      Rs. {formatPkr(summary.expensesTotal)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">
+                      Actual consumed Bardana (FIFO/FEFO)
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      Rs. {formatPkr(summary.bardanaConsumedCost)}
+                    </td>
+                  </tr>
+                  <tr className="bg-[#edf2f7] font-semibold">
+                    <td className="px-3.5 py-2.5">Total trip cost</td>
+                    <td className="px-3.5 py-2.5 text-right">Rs. {formatPkr(summary.totalCost)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rounded-[8px] border border-[var(--erp-border)] overflow-hidden">
+              <table className="w-full text-[12.5px] border-collapse tabular-nums">
+                <tbody>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Trip ID / Truck</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      {displayTripId} · {draft.truck || '—'}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">
+                      Total commodity weight
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      {summary.totalWeightKg} KG
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Initial position</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">{draft.position}</td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">External paid</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      Rs. {formatPkr(summary.externalPaid)}
+                    </td>
+                  </tr>
+                  <tr className="bg-[#fff8ed] font-semibold">
+                    <td className="px-3.5 py-2.5">External payable</td>
+                    <td className="px-3.5 py-2.5 text-right">
+                      Rs. {formatPkr(summary.externalPayable)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </SectionPanel>
+      )}
+
+      {/* Wizard Footer Controls */}
+      <div className="flex items-center justify-between gap-3 pt-2">
+        <Button
+          variant="default"
+          disabled={stepIndex === 0}
+          onClick={() => {
+            setErrorMsg('');
+            setStepIndex((i) => Math.max(0, i - 1));
+          }}
+        >
+          Previous
+        </Button>
+
+        <div className="flex items-center gap-2">
+          {stepIndex < STEPS.length - 1 ? (
+            <Button variant="primary" onClick={goNext}>
+              Next Step
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={handleSaveTrip} disabled={saveMutation.isPending}>
+              {saveMutation.isPending
+                ? 'Saving Trip...'
+                : isEdit
+                  ? 'Save Trip Changes'
+                  : 'Register Trip'}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <ConfirmAction
+        open={cancelConfirmOpen}
+        onOpenChange={setCancelConfirmOpen}
+        title="Cancel trip draft?"
+        message="Any unsaved changes, staged payments, and staged Bardana allocations will be discarded without affecting stock, ledgers, or cash."
+        confirmLabel="Discard Draft"
+        variant="destructive"
+        onConfirm={() => {
+          setCancelConfirmOpen(false);
+          navigate('/trips');
+        }}
+      />
+    </div>
+  );
+}

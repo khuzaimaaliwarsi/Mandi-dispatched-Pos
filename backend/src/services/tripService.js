@@ -1,0 +1,635 @@
+import { add, D, mul, round2, sub, toFixed2 } from '../utils/money.js';
+import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { nextDocumentCode } from './sequenceService.js';
+import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './documentService.js';
+import { postJournalEntry, resolveSystemAccounts } from './accountingService.js';
+import { postSettlement } from './settlementService.js';
+import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
+import { enrichTripRead } from './tripReadModel.js';
+
+export async function listTrips(dbPool, { status = '', search = '' } = {}) {
+    const params = [];
+    const clauses = [];
+    if (status) {
+        params.push(status);
+        clauses.push(`t.status = $${params.length}`);
+    }
+    if (search.trim()) {
+        params.push(`%${search.trim().toLowerCase()}%`);
+        clauses.push(`(lower(d.display_code) LIKE $${params.length} OR lower(t.truck_registration) LIKE $${params.length} OR lower(t.origin_city) LIKE $${params.length} OR lower(t.destination_city) LIKE $${params.length})`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const res = await dbPool.query(
+        `SELECT t.document_id AS id, d.display_code, t.registered_date, t.truck_registration, t.origin_city, t.destination_city, t.driver, t.status, t.rd_party_id, t.version
+         FROM public.trips t
+         JOIN public.business_documents d ON d.id = t.document_id
+         ${where}
+         ORDER BY t.registered_date DESC, d.created_at DESC`,
+        params
+    );
+    // Use the same populated read model for list and detail.
+    const trips = [];
+    for (const row of res.rows) trips.push(await getTrip(dbPool, row.id));
+    return trips;
+}
+
+export async function getTrip(dbPool, tripId) {
+    const tRes = await dbPool.query(
+        `SELECT t.*, d.display_code
+         FROM public.trips t
+         JOIN public.business_documents d ON d.id = t.document_id
+         WHERE t.document_id = $1`,
+        [tripId]
+    );
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+
+    const [goods, brokerage, expenses, sales, events, bills] = await Promise.all([
+        dbPool.query('SELECT * FROM public.trip_purchase_lines WHERE trip_id = $1 ORDER BY line_number ASC', [tripId]),
+        dbPool.query('SELECT b.* FROM public.trip_brokerage b JOIN public.trip_purchase_lines l ON l.document_id = b.purchase_line_id WHERE l.trip_id = $1', [tripId]),
+        dbPool.query('SELECT * FROM public.trip_expenses WHERE trip_id = $1', [tripId]),
+        dbPool.query('SELECT * FROM public.rd_sale_updates WHERE trip_id = $1 ORDER BY sale_number ASC', [tripId]),
+        dbPool.query('SELECT * FROM public.trip_events WHERE trip_id = $1 ORDER BY actual_date ASC', [tripId]),
+        dbPool.query(`SELECT a.id, a.file_name AS name, a.byte_size AS size, a.uploaded_at::date::text AS date
+            FROM public.trip_bill_attachments b JOIN public.attachments a ON a.id = b.attachment_id
+            WHERE b.trip_id = $1 AND b.active = TRUE`, [tripId])
+    ]);
+
+    return enrichTripRead(dbPool, tripId, {
+        ...tRes.rows[0],
+        saafiBill: bills.rows[0] || null,
+        goods: goods.rows,
+        brokerage: brokerage.rows,
+        expenses: expenses.rows,
+        sales: sales.rows,
+        events: events.rows
+    });
+}
+
+async function partyName(client, id, role) {
+    const res = await client.query('SELECT name FROM public.parties WHERE id = $1 AND ledger_role = $2 AND active = TRUE', [id, role]);
+    if (!res.rows.length) throw new ValidationError(`Select an active ${role} party`);
+    return res.rows[0].name;
+}
+
+export async function createTrip(
+    client,
+    {
+        registeredDate,
+        truckRegistration,
+        originCity,
+        destinationCity,
+        driver = '',
+        notes = '',
+        rdPartyId = null,
+        position = 'Dispatched',
+        storeHolding = null,
+        dispatchDate = registeredDate,
+        dispatchTime = null,
+        goods = [],
+        expenses = [],
+        bardanaItems = [],
+        actorUserId,
+        requestId
+    }
+) {
+    if (!Array.isArray(goods) || goods.length === 0) {
+        throw new ValidationError('At least one commodity purchase line is required');
+    }
+
+    if (position === 'Dispatched' && dispatchDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
+    const displayCode = await nextDocumentCode(client, 'TRP');
+    const tripDoc = await createBusinessDocument(client, {
+        kind: 'TRIP',
+        displayCode,
+        createdBy: actorUserId
+    });
+    const regEvt = await createPostingEvent(client, {
+        documentId: tripDoc.id,
+        eventKind: 'TRIP_REGISTER',
+        effectiveDate: registeredDate,
+        actorUserId,
+        eventKey: `trip:register:${tripDoc.id}`
+    });
+
+    const regStatus = position === 'At Store' ? 'At Store' : 'Open';
+    const finalStatus = position === 'At Store' ? 'At Store' : 'Dispatched';
+    await client.query(
+        `INSERT INTO public.trips
+            (document_id, registered_date, truck_registration, origin_city, destination_city, driver, notes, rd_party_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [tripDoc.id, registeredDate, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, finalStatus]
+    );
+
+    const teRes = await client.query(
+        `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+         VALUES ($1, $2, 'REGISTER', NULL, $3, $4, now())
+         RETURNING id`,
+        [tripDoc.id, regEvt.id, regStatus, registeredDate]
+    );
+
+    if (finalStatus === 'At Store') {
+        if (!storeHolding?.storeName) throw new ValidationError('Store name is required for At Store holding');
+        await client.query(
+            `INSERT INTO public.trip_store_holdings (trip_id, store_name, owner_name, phone, event_id, location)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [tripDoc.id, storeHolding.storeName, storeHolding.ownerName || '', storeHolding.phone || '', teRes.rows[0].id, storeHolding.location || '']
+        );
+    } else {
+        const dispEvt = await createPostingEvent(client, {
+            documentId: tripDoc.id,
+            eventKind: 'TRIP_DISPATCH',
+            effectiveDate: dispatchDate,
+            actorUserId,
+            eventKey: `trip:dispatch:${tripDoc.id}`
+        });
+        await client.query(
+            `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+             VALUES ($1, $2, 'DISPATCH', 'Open', 'Dispatched', $3, COALESCE($4::timestamptz, now()))`,
+            [tripDoc.id, dispEvt.id, dispatchDate, dispatchTime ? `${dispatchDate}T${dispatchTime}:00+05:00` : null]
+        );
+    }
+
+    const sys = await resolveSystemAccounts(client, ['WIP', 'AP']);
+    let totalWip = D(0);
+    const journalLines = [];
+
+    for (let i = 0; i < goods.length; i += 1) {
+        const g = goods[i];
+        const unitRes = await client.query('SELECT id, name, kg_per_unit FROM public.units WHERE id = $1 AND active = TRUE', [g.unitId]);
+        if (unitRes.rows.length === 0) throw new ValidationError(`Unit ${g.unitId} not found`);
+        const unit = unitRes.rows[0];
+        if (!unit.kg_per_unit || D(unit.kg_per_unit).lte(0)) throw new ValidationError('Unit must have a positive KG factor');
+        const kgPerUnit = unit.kg_per_unit;
+        const supplierName = g.supplierId ? await partyName(client, g.supplierId, 'Supplier') : 'Cash Purchase';
+
+        const lineDoc = await createBusinessDocument(client, {
+            kind: 'TRIP_PURCHASE_LINE',
+            displayCode: `${displayCode}-G${i + 1}`,
+            createdBy: actorUserId
+        });
+        const lineEvt = await createPostingEvent(client, {
+            documentId: lineDoc.id,
+            eventKind: 'TRIP_PURCHASE_LINE',
+            effectiveDate: registeredDate,
+            actorUserId,
+            eventKey: `trip:goods:${lineDoc.id}`
+        });
+
+        const lineRes = await client.query(
+            `INSERT INTO public.trip_purchase_lines
+                (document_id, trip_id, line_number, supplier_party_id, supplier_name_snapshot, commodity, variety, unit_id, unit_label_snapshot, entry_qty, kg_per_unit, entry_rate, supplier_bill_ref)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             RETURNING weight_kg, purchase_amount`,
+            [
+                lineDoc.id,
+                tripDoc.id,
+                i + 1,
+                g.supplierId || null,
+                supplierName,
+                g.commodity,
+                g.variety || '',
+                unit.id,
+                unit.name,
+                g.entryQty,
+                kgPerUnit,
+                g.entryRate,
+                g.supplierBillRef || ''
+            ]
+        );
+
+        const purchaseAmt = D(lineRes.rows[0].purchase_amount);
+        const weightKg = lineRes.rows[0].weight_kg;
+
+        const initialPaid = D(g.paidAmount ?? (g.supplierId ? 0 : purchaseAmt));
+        if (initialPaid.lt(0) || initialPaid.gt(purchaseAmt) || (!g.supplierId && !initialPaid.eq(purchaseAmt))) throw new ValidationError('Invalid supplier payment amount');
+        if (purchaseAmt.gt(0)) {
+            totalWip = add(totalWip, purchaseAmt);
+            const obRes = await client.query(
+                `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)
+                 VALUES ($1, $2, $3, $4, 'AP', 'SUPPLIER_PURCHASE', $5)
+                 RETURNING id`,
+                [lineDoc.id, lineEvt.id, g.supplierId || null, tripDoc.id, toFixed2(purchaseAmt)]
+            );
+            journalLines.push(
+                { chartAccountId: sys.get('WIP').id, debit: toFixed2(purchaseAmt), credit: '0.00', tripId: tripDoc.id, description: `${g.commodity} — ${displayCode}` },
+                { chartAccountId: sys.get('AP').id, debit: '0.00', credit: toFixed2(purchaseAmt), partyId: g.supplierId || null, obligationId: obRes.rows[0].id, tripId: tripDoc.id, description: `${g.commodity} — ${displayCode}` }
+            );
+
+            if (!g.supplierId) {
+                if (!g.cashBankAccountId) throw new ValidationError('Anonymous cash purchase requires cashBankAccountId');
+                await postSettlement(client, {
+                    partyId: null,
+                    direction: 'PAYMENT',
+                    scope: { type: 'TRIP', tripId: tripDoc.id },
+                    mode: 'MANUAL',
+                    amount: toFixed2(purchaseAmt),
+                    allocations: [{ obligationId: obRes.rows[0].id, amount: toFixed2(purchaseAmt) }],
+                    effectiveDate: registeredDate,
+                    cashBankAccountId: g.cashBankAccountId,
+                    narration: `Immediate cash purchase ${displayCode}`,
+                    actorUserId,
+                    requestId
+                });
+            } else if (D(g.paidAmount || 0).gt(0)) {
+                await postSettlement(client, {
+                    partyId: g.supplierId,
+                    direction: 'PAYMENT',
+                    scope: { type: 'TRIP', tripId: tripDoc.id },
+                    mode: 'MANUAL',
+                    amount: toFixed2(g.paidAmount),
+                    allocations: [{ obligationId: obRes.rows[0].id, amount: toFixed2(g.paidAmount) }],
+                    effectiveDate: registeredDate,
+                    cashBankAccountId: g.cashBankAccountId,
+                    narration: `Initial payment ${displayCode}`,
+                    actorUserId,
+                    requestId
+                });
+            }
+        }
+
+        if (D(g.brokerageRatePerKg || 0).lt(0) || (!g.brokerId && D(g.brokerageRatePerKg || 0).gt(0))) throw new ValidationError('Invalid brokerage or missing broker');
+        if (g.brokerId && D(g.brokerageRatePerKg || 0).gt(0)) {
+            const brokerName = await partyName(client, g.brokerId, 'Broker');
+            const brkDoc = await createBusinessDocument(client, {
+                kind: 'TRIP_BROKERAGE',
+                displayCode: `${displayCode}-B${i + 1}`,
+                createdBy: actorUserId
+            });
+            const brkEvt = await createPostingEvent(client, {
+                documentId: brkDoc.id,
+                eventKind: 'TRIP_BROKERAGE',
+                effectiveDate: registeredDate,
+                actorUserId,
+                eventKey: `trip:broker:${brkDoc.id}`
+            });
+            const brkRes = await client.query(
+                `INSERT INTO public.trip_brokerage (document_id, purchase_line_id, broker_party_id, broker_name_snapshot, rate_per_kg, weight_kg)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 RETURNING amount`,
+                [brkDoc.id, lineDoc.id, g.brokerId, brokerName, g.brokerageRatePerKg, weightKg]
+            );
+            const brkAmt = D(brkRes.rows[0].amount);
+            totalWip = add(totalWip, brkAmt);
+            const brkOb = await client.query(
+                `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)
+                 VALUES ($1, $2, $3, $4, 'AP', 'BROKERAGE', $5)
+                 RETURNING id`,
+                [brkDoc.id, brkEvt.id, g.brokerId, tripDoc.id, toFixed2(brkAmt)]
+            );
+            journalLines.push(
+                { chartAccountId: sys.get('WIP').id, debit: toFixed2(brkAmt), credit: '0.00', tripId: tripDoc.id, description: `Brokerage — ${displayCode}` },
+                { chartAccountId: sys.get('AP').id, debit: '0.00', credit: toFixed2(brkAmt), partyId: g.brokerId, obligationId: brkOb.rows[0].id, tripId: tripDoc.id, description: `Brokerage — ${displayCode}` }
+            );
+            const brokerPaid = D(g.brokerPaidAmount || 0);
+            if (brokerPaid.lt(0) || brokerPaid.gt(brkAmt)) throw new ValidationError('Invalid broker payment amount');
+            if (brokerPaid.gt(0)) await postSettlement(client, {
+                partyId: g.brokerId, direction: 'PAYMENT', scope: { type: 'TRIP', tripId: tripDoc.id }, mode: 'MANUAL',
+                amount: toFixed2(brokerPaid), allocations: [{ obligationId: brkOb.rows[0].id, amount: toFixed2(brokerPaid) }],
+                effectiveDate: registeredDate, cashBankAccountId: g.brokerCashBankAccountId,
+                narration: `Initial brokerage payment ${displayCode}`, actorUserId, requestId
+            });
+        } else if (!D(g.brokerPaidAmount || 0).eq(0)) throw new ValidationError('Broker payment requires brokerage');
+    }
+
+    for (let i = 0; i < expenses.length; i += 1) {
+        const ex = expenses[i];
+        const exAmt = round2(ex.amount);
+        if (exAmt.lte(0)) throw new ValidationError('Trip expense amount must be positive');
+        const expensePaid = D(ex.paidAmount ?? (ex.partyId ? 0 : exAmt));
+        if (expensePaid.lt(0) || expensePaid.gt(exAmt) || (!ex.partyId && !expensePaid.eq(exAmt))) throw new ValidationError('Invalid trip expense payment');
+        const expenseParty = ex.partyId ? await partyName(client, ex.partyId, ex.ledgerRole) : 'Cash Expense';
+
+        const exDoc = await createBusinessDocument(client, {
+            kind: 'TRIP_EXPENSE',
+            displayCode: `${displayCode}-E${i + 1}`,
+            createdBy: actorUserId
+        });
+        const exEvt = await createPostingEvent(client, {
+            documentId: exDoc.id,
+            eventKind: 'TRIP_EXPENSE',
+            effectiveDate: registeredDate,
+            actorUserId,
+            eventKey: `trip:exp:${exDoc.id}`
+        });
+        await client.query(
+            `INSERT INTO public.trip_expenses (document_id, trip_id, expense_type, ledger_role, party_id, party_name_snapshot, details, amount)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [exDoc.id, tripDoc.id, ex.expenseType, ex.ledgerRole, ex.partyId || null, expenseParty, ex.details || '', toFixed2(exAmt)]
+        );
+        const exOb = await client.query(
+            `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)
+             VALUES ($1, $2, $3, $4, 'AP', 'TRIP_EXPENSE', $5)
+             RETURNING id`,
+            [exDoc.id, exEvt.id, ex.partyId || null, tripDoc.id, toFixed2(exAmt)]
+        );
+        journalLines.push(
+            { chartAccountId: sys.get('WIP').id, debit: toFixed2(exAmt), credit: '0.00', tripId: tripDoc.id, description: `${ex.expenseType} — ${displayCode}` },
+            { chartAccountId: sys.get('AP').id, debit: '0.00', credit: toFixed2(exAmt), partyId: ex.partyId || null, obligationId: exOb.rows[0].id, tripId: tripDoc.id, description: `${ex.expenseType} — ${displayCode}` }
+        );
+        if (expensePaid.gt(0)) {
+            await postSettlement(client, {
+                partyId: ex.partyId || null,
+                direction: 'PAYMENT',
+                scope: { type: 'TRIP', tripId: tripDoc.id },
+                mode: 'MANUAL',
+                amount: toFixed2(expensePaid),
+                allocations: [{ obligationId: exOb.rows[0].id, amount: toFixed2(expensePaid) }],
+                effectiveDate: registeredDate,
+                cashBankAccountId: ex.cashBankAccountId,
+                narration: `Cash expense ${displayCode}`,
+                actorUserId,
+                requestId
+            });
+        }
+    }
+
+    if (journalLines.length >= 2) {
+        await postJournalEntry(client, {
+            postingEventId: regEvt.id,
+            entryKind: 'TRIP_WIP',
+            lines: journalLines
+        });
+    }
+
+    for (const b of bardanaItems) {
+        if (b.usedQty + b.returnQty > b.quantity) throw new ValidationError('Bardana reconciliation exceeds issued quantity');
+        const issue = await issueToTrip(client, { tripId: tripDoc.id, itemId: b.itemId, effectiveDate: registeredDate, quantity: b.quantity, actorUserId, requestId });
+        if (b.usedQty || b.returnQty) await reconcileTripIssue(client, { issueId: issue.documentId, effectiveDate: registeredDate, usedQty: b.usedQty, returnQty: b.returnQty, actorUserId, requestId });
+    }
+
+    await recordAuditEvent(client, {
+        actorUserId,
+        action: 'CREATE_TRIP',
+        targetDocumentId: tripDoc.id,
+        targetEntity: 'trips',
+        targetId: tripDoc.id,
+        requestId,
+        safeChangeSummary: { displayCode, status: finalStatus, totalWip: toFixed2(totalWip) }
+    });
+
+    return { id: tripDoc.id, documentId: tripDoc.id, displayCode, status: finalStatus };
+}
+
+export async function appendSaafiBikri(
+    client,
+    { tripId, effectiveDate, netAmount, soldKg = null, confirmArrival = false, actorUserId, requestId }
+) {
+    const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    const trip = tRes.rows[0];
+    if (trip.status === 'Closed') throw new ValidationError('Cannot add Saafi Bikri to a Closed trip');
+    if (!trip.rd_party_id) throw new ValidationError('Assign an RD party before posting Saafi Bikri');
+
+    if (trip.status === 'Dispatched') {
+        if (!confirmArrival) throw new ValidationError('Confirm trip arrival before posting Saafi Bikri');
+        const arrEvt = await createPostingEvent(client, {
+            documentId: tripId,
+            eventKind: 'TRIP_ARRIVE',
+            effectiveDate,
+            actorUserId,
+            eventKey: `trip:arrive:${tripId}`
+        });
+        await client.query(
+            `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+             VALUES ($1, $2, 'ARRIVE', 'Dispatched', 'Arrived', $3, now())`,
+            [tripId, arrEvt.id, effectiveDate]
+        );
+        await client.query("UPDATE public.trips SET status = 'Arrived' WHERE document_id = $1", [tripId]);
+    }
+
+    const rdRes = await client.query('SELECT name FROM public.parties WHERE id = $1', [trip.rd_party_id]);
+    const cntRes = await client.query('SELECT COALESCE(MAX(sale_number), 0)::int AS max_num FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
+    const saleNumber = cntRes.rows[0].max_num + 1;
+
+    const dRes = await client.query('SELECT display_code FROM public.business_documents WHERE id = $1', [tripId]);
+    const sbCode = `${dRes.rows[0].display_code}-S${saleNumber}`;
+
+    const sbDoc = await createBusinessDocument(client, {
+        kind: 'SAAFI_BIKRI',
+        displayCode: sbCode,
+        createdBy: actorUserId
+    });
+    const sbEvt = await createPostingEvent(client, {
+        documentId: sbDoc.id,
+        eventKind: 'SAAFI_BIKRI',
+        effectiveDate,
+        actorUserId,
+        eventKey: `trip:sb:${sbDoc.id}`
+    });
+
+    const amt = toFixed2(netAmount);
+    await client.query(
+        `INSERT INTO public.rd_sale_updates (document_id, trip_id, rd_party_id, rd_name_snapshot, sale_number, sold_kg, net_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [sbDoc.id, tripId, trip.rd_party_id, rdRes.rows[0].name, saleNumber, soldKg, amt]
+    );
+
+    const obRes = await client.query(
+        `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)
+         VALUES ($1, $2, $3, $4, 'AR', 'SAAFI_BIKRI', $5)
+         RETURNING id`,
+        [sbDoc.id, sbEvt.id, trip.rd_party_id, tripId, amt]
+    );
+
+    const sys = await resolveSystemAccounts(client, ['AR', 'DEFER']);
+    await postJournalEntry(client, {
+        postingEventId: sbEvt.id,
+        entryKind: 'SAAFI_BIKRI',
+        lines: [
+            { chartAccountId: sys.get('AR').id, debit: amt, credit: '0.00', partyId: trip.rd_party_id, obligationId: obRes.rows[0].id, tripId, description: `Saafi Bikri ${sbCode}` },
+            { chartAccountId: sys.get('DEFER').id, debit: '0.00', credit: amt, tripId, description: `Deferred Saafi Bikri ${sbCode}` }
+        ]
+    });
+
+    return { documentId: sbDoc.id, displayCode: sbCode, obligationId: obRes.rows[0].id, netAmount: amt };
+}
+
+export async function closeTrip(client, { tripId, effectiveDate, actorUserId, requestId }) {
+    const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    const trip = tRes.rows[0];
+    if (trip.status === 'Closed') throw new ConflictError('ALREADY_CLOSED', 'Trip is already closed');
+    if (trip.status !== 'Arrived') throw new ValidationError('Trip must be Arrived before closing');
+
+    const salesRes = await client.query('SELECT COALESCE(SUM(net_amount), 0)::numeric(18,2) AS total_sales, COUNT(*)::int AS cnt FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
+    if (salesRes.rows[0].cnt === 0) throw new ValidationError('At least one Saafi Bikri update is required before closing');
+
+    const bardanaRes = await client.query(
+        `SELECT
+            COALESCE((SELECT SUM(issued_qty) FROM public.trip_stock_issues WHERE trip_id = $1), 0)::bigint AS issued,
+            COALESCE((SELECT SUM(r.used_qty + r.returned_qty) FROM public.trip_stock_reconciliations r JOIN public.trip_stock_issues i ON i.document_id = r.issue_id WHERE i.trip_id = $1), 0)::bigint AS reconciled`,
+        [tripId]
+    );
+    if (Number(bardanaRes.rows[0].issued) > Number(bardanaRes.rows[0].reconciled)) {
+        throw new ValidationError('Reconcile all pending Bardana before closing trip');
+    }
+
+    const wipRes = await client.query(
+        `SELECT COALESCE(SUM(l.debit - l.credit), 0)::numeric(18,2) AS wip_bal
+         FROM public.journal_lines l
+         JOIN public.chart_accounts a ON a.id = l.chart_account_id AND a.system_key = 'WIP'
+         JOIN public.journal_entries j ON j.id = l.journal_entry_id AND j.sealed = TRUE
+         WHERE l.trip_id = $1`,
+        [tripId]
+    );
+
+    const totalRevenue = toFixed2(salesRes.rows[0].total_sales);
+    const totalCost = toFixed2(wipRes.rows[0].wip_bal);
+
+    const closeEvt = await createPostingEvent(client, {
+        documentId: tripId,
+        eventKind: 'TRIP_CLOSE',
+        effectiveDate,
+        actorUserId,
+        eventKey: `trip:close:${tripId}`
+    });
+    await client.query(
+        `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+         VALUES ($1, $2, 'CLOSE', 'Arrived', 'Closed', $3, now())`,
+        [tripId, closeEvt.id, effectiveDate]
+    );
+    await client.query("UPDATE public.trips SET status = 'Closed', version = version + 1 WHERE document_id = $1", [tripId]);
+
+    const sys = await resolveSystemAccounts(client, ['DEFER', 'TRREV', 'TRCOGS', 'WIP']);
+    const lines = [
+        { chartAccountId: sys.get('DEFER').id, debit: totalRevenue, credit: '0.00', tripId, description: 'Recognize Saafi Bikri revenue' },
+        { chartAccountId: sys.get('TRREV').id, debit: '0.00', credit: totalRevenue, tripId, description: 'Recognize Saafi Bikri revenue' }
+    ];
+    if (D(totalCost).gt(0)) {
+        lines.push(
+            { chartAccountId: sys.get('TRCOGS').id, debit: totalCost, credit: '0.00', tripId, description: 'Recognize trip cost of sales' },
+            { chartAccountId: sys.get('WIP').id, debit: '0.00', credit: totalCost, tripId, description: 'Recognize trip cost of sales' }
+        );
+    }
+
+    await postJournalEntry(client, { postingEventId: closeEvt.id, entryKind: 'TRIP_CLOSE', lines });
+
+    await recordAuditEvent(client, {
+        actorUserId,
+        action: 'CLOSE_TRIP',
+        targetDocumentId: tripId,
+        targetEntity: 'trips',
+        targetId: tripId,
+        requestId,
+        safeChangeSummary: { totalRevenue, totalCost }
+    });
+
+    return { tripId, status: 'Closed', totalRevenue, totalCost };
+}
+
+export async function updateTrip(
+    client,
+    { tripId, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, version, actorUserId, requestId }
+) {
+    const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    const trip = tRes.rows[0];
+    if (trip.status === 'Closed') throw new ValidationError('Closed trip cannot be edited');
+    if (version !== undefined && Number(trip.version) !== Number(version)) {
+        throw new ConflictError('VERSION_CONFLICT', 'Trip was modified by another request');
+    }
+
+    const res = await client.query(
+        `UPDATE public.trips
+         SET truck_registration = COALESCE($2, truck_registration),
+             origin_city = COALESCE($3, origin_city),
+             destination_city = COALESCE($4, destination_city),
+             driver = COALESCE($5, driver),
+             notes = COALESCE($6, notes),
+             rd_party_id = COALESCE($7, rd_party_id),
+             version = version + 1
+         WHERE document_id = $1
+         RETURNING *`,
+        [tripId, truckRegistration ?? null, originCity ?? null, destinationCity ?? null, driver ?? null, notes ?? null, rdPartyId ?? null]
+    );
+    await recordAuditEvent(client, { actorUserId, action: 'UPDATE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });
+    return res.rows[0];
+}
+
+export async function dispatchTrip(client, { tripId, effectiveDate, actorUserId, requestId }) {
+    const tRes = await client.query('SELECT status FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    const fromStatus = tRes.rows[0].status;
+    if (!['Open', 'At Store'].includes(fromStatus)) throw new ValidationError(`Cannot dispatch trip from status ${fromStatus}`);
+
+    const evt = await createPostingEvent(client, { documentId: tripId, eventKind: 'TRIP_DISPATCH', effectiveDate, actorUserId, eventKey: `trip:dispatch:${tripId}` });
+    await client.query(
+        `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+         VALUES ($1, $2, 'DISPATCH', $3, 'Dispatched', $4, now())`,
+        [tripId, evt.id, fromStatus, effectiveDate]
+    );
+    await client.query("UPDATE public.trips SET status = 'Dispatched', version = version + 1 WHERE document_id = $1", [tripId]);
+    await recordAuditEvent(client, { actorUserId, action: 'DISPATCH_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });
+    return { tripId, status: 'Dispatched' };
+}
+
+export async function arriveTrip(client, { tripId, effectiveDate, actorUserId, requestId }) {
+    const tRes = await client.query('SELECT status FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    if (tRes.rows[0].status !== 'Dispatched') throw new ValidationError('Trip must be Dispatched before arrival');
+
+    const evt = await createPostingEvent(client, { documentId: tripId, eventKind: 'TRIP_ARRIVE', effectiveDate, actorUserId, eventKey: `trip:arrive:${tripId}` });
+    await client.query(
+        `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
+         VALUES ($1, $2, 'ARRIVE', 'Dispatched', 'Arrived', $3, now())`,
+        [tripId, evt.id, effectiveDate]
+    );
+    await client.query("UPDATE public.trips SET status = 'Arrived', version = version + 1 WHERE document_id = $1", [tripId]);
+    await recordAuditEvent(client, { actorUserId, action: 'ARRIVE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });
+    return { tripId, status: 'Arrived' };
+}
+
+export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, cashBankAccountId = null, actorUserId, requestId }) {
+    if (!String(reason || '').trim()) throw new ValidationError('Void reason is required');
+    const tRes = await client.query('SELECT status, rd_party_id FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    if (tRes.rows[0].status !== 'Closed') throw new ValidationError('Only Closed trips can void Saafi Bikri');
+
+    const dup = await client.query('SELECT document_id FROM public.sale_voids WHERE trip_id = $1 LIMIT 1', [tripId]);
+    if (dup.rows.length > 0) throw new ConflictError('ALREADY_VOIDED', 'Trip Saafi Bikri already voided');
+
+    const salesRes = await client.query('SELECT COALESCE(SUM(net_amount), 0)::numeric(18,2) AS total FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
+    const originalNet = D(salesRes.rows[0].total);
+    const dueRes = await client.query(
+        `SELECT COALESCE(SUM(o.original_amount - COALESCE((SELECT SUM(CASE WHEN va.allocation_kind='SETTLEMENT' THEN va.amount WHEN va.allocation_kind='REVERSAL' THEN -va.amount ELSE 0 END) FROM public.voucher_allocations va WHERE va.obligation_id = o.id), 0)), 0)::numeric(18,2) AS due
+         FROM public.obligations o WHERE o.trip_id = $1 AND o.obligation_kind = 'SAAFI_BIKRI'`,
+        [tripId]
+    );
+    const cancelledDue = D(dueRes.rows[0].due);
+    const actualRefund = sub(originalNet, cancelledDue);
+
+    const displayCode = await nextDocumentCode(client, 'VOID');
+    const doc = await createBusinessDocument(client, { kind: 'SAAFI_BIKRI_VOID', displayCode, createdBy: actorUserId });
+    const evt = await createPostingEvent(client, { documentId: doc.id, eventKind: 'SAAFI_BIKRI_VOID', effectiveDate, actorUserId, eventKey: `void:trip:${tripId}` });
+
+    let refundVoucherId = null;
+    if (actualRefund.gt(0)) {
+        if (!cashBankAccountId) throw new ValidationError('cashBankAccountId is required when refunding collected cash');
+        const vCode = await nextDocumentCode(client, 'VCH');
+        const vDoc = await createBusinessDocument(client, { kind: 'VOUCHER_REFUND', displayCode: vCode, createdBy: actorUserId });
+        refundVoucherId = vDoc.id;
+        await client.query(
+            `INSERT INTO public.vouchers (document_id, kind, cash_direction, party_id, cash_bank_account_id, amount, scope_trip_id, narration)
+             VALUES ($1, 'REFUND', 'OUT', $2, $3, $4, $5, $6)`,
+            [vDoc.id, tRes.rows[0].rd_party_id, cashBankAccountId, toFixed2(actualRefund), tripId, reason]
+        );
+    }
+
+    await client.query(
+        `INSERT INTO public.sale_voids (document_id, trip_id, original_net, actual_refund, cancelled_due, restored_cogs, physical_return_confirmed, reason, refund_voucher_id)
+         VALUES ($1, $2, $3, $4, $5, 0, FALSE, $6, $7)`,
+        [doc.id, tripId, toFixed2(originalNet), toFixed2(actualRefund), toFixed2(cancelledDue), reason, refundVoucherId]
+    );
+
+    const sys = await resolveSystemAccounts(client, ['TRREV', 'AR']);
+    const lines = [{ chartAccountId: sys.get('TRREV').id, debit: toFixed2(originalNet), credit: '0.00', tripId, description: `Void Saafi Bikri ${displayCode}` }];
+    if (cancelledDue.gt(0)) lines.push({ chartAccountId: sys.get('AR').id, debit: '0.00', credit: toFixed2(cancelledDue), partyId: tRes.rows[0].rd_party_id, tripId, description: `Cancel RD AR ${displayCode}` });
+    if (actualRefund.gt(0)) {
+        const cb = await client.query('SELECT chart_account_id FROM public.cash_bank_accounts WHERE id = $1', [cashBankAccountId]);
+        lines.push({ chartAccountId: cb.rows[0].chart_account_id, debit: '0.00', credit: toFixed2(actualRefund), description: `Refund RD ${displayCode}` });
+    }
+    await postJournalEntry(client, { postingEventId: evt.id, entryKind: 'SAAFI_BIKRI_VOID', lines });
+    await recordAuditEvent(client, { actorUserId, action: 'VOID_SAAFI_BIKRI', targetDocumentId: doc.id, targetEntity: 'sale_voids', targetId: doc.id, requestId });
+
+    return { documentId: doc.id, displayCode, originalNet: toFixed2(originalNet), actualRefund: toFixed2(actualRefund), cancelledDue: toFixed2(cancelledDue) };
+}

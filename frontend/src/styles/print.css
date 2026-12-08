@@ -1,0 +1,58 @@
+@page {
+  size: A4 landscape;
+  margin: 10mm 9mm 13mm 9mm;
+}
+
+.print-only,
+.print-portal-only {
+  display: none;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #172b40 !important;
+  }
+
+  .no-print,
+  aside,
+  header {
+    display: none !important;
+  }
+
+  body[data-report-print='true'] #app-screen-shell {
+    display: none !important;
+  }
+
+  body[data-report-print='true'] #erp-print-portal {
+    display: block !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  table {
+    width: 100% !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-row-group;
+  }
+
+  tr {
+    break-inside: avoid;
+  }
+}
