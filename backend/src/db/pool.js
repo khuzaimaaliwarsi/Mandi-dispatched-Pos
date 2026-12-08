@@ -10,9 +10,13 @@ export const pool = process.env.DATABASE_URL
     ? new Pool({
           connectionString: process.env.DATABASE_URL,
           options: '-c TimeZone=Asia/Karachi',
-          max: 10,
-          idleTimeoutMillis: 30000,
-          connectionTimeoutMillis: 5000
+          max: process.env.VERCEL ? 2 : 10,
+          idleTimeoutMillis: process.env.VERCEL ? 10000 : 30000,
+          connectionTimeoutMillis: 5000,
+          ssl:
+              process.env.VERCEL || (process.env.DATABASE_URL || '').includes('neon.tech')
+                  ? { rejectUnauthorized: true }
+                  : undefined
       })
     : null;
 

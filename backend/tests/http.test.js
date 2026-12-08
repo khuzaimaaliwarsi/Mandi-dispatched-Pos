@@ -44,7 +44,7 @@ test('health, ready, CSRF, and auth routes enforce security and session flow', a
                 }
                 return { rows: [] };
             }
-            if (sql.includes('UPDATE public.auth_sessions SET revoked_at = now() WHERE id = $1')) {
+            if (sql.includes('UPDATE public.auth_sessions') && sql.includes('revoked_at')) {
                 activeSessionHash = null;
             }
             return { rows: [] };
@@ -53,6 +53,7 @@ test('health, ready, CSRF, and auth routes enforce security and session flow', a
             query: async (sql, params) => {
                 if (sql.includes('INSERT INTO public.auth_sessions')) {
                     activeSessionHash = params[1];
+                    return { rows: [{ expires_at: new Date(Date.now() + 3600000).toISOString() }] };
                 }
                 return { rows: [] };
             },
