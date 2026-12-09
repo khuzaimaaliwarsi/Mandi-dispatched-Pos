@@ -1048,93 +1048,6 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
           subtitle="Specify truck, route, RD account, and whether the trip is held at store or directly dispatched."
         >
           <div className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <Label>Trip ID</Label>
-                <Input value={displayTripId} readOnly />
-              </div>
-              <div>
-                <Label>Registration Date *</Label>
-                <Input
-                  type="date"
-                  value={draft.date}
-                  readOnly={lockRegistrationDate}
-                  disabled={lockRegistrationDate}
-                  onChange={(e) => {
-                    if (!lockRegistrationDate) setDraft((p) => ({ ...p, date: e.target.value }));
-                  }}
-                />
-              </div>
-              {isEdit && <div>
-                <Label>New Entries Posting Date *</Label>
-                <Input type="date" value={additionDate} min={draft.date} max={todayKarachi()} onChange={e => setAdditionDate(e.target.value)} />
-              </div>}
-              <div>
-                <Label>Truck Registration *</Label>
-                <Input
-                  value={draft.truck}
-                  onChange={(e) => setDraft((p) => ({ ...p, truck: e.target.value }))}
-                  placeholder="e.g. LES-4412"
-                />
-              </div>
-              <div>
-                <Label>Origin City *</Label>
-                <Input
-                  value={draft.from}
-                  onChange={(e) => setDraft((p) => ({ ...p, from: e.target.value }))}
-                  placeholder="e.g. Multan"
-                />
-              </div>
-              <div>
-                <Label>Destination City *</Label>
-                <Input
-                  value={draft.to}
-                  onChange={(e) => setDraft((p) => ({ ...p, to: e.target.value }))}
-                  placeholder="e.g. Karachi"
-                />
-              </div>
-              <div>
-                <Label>Driver Name</Label>
-                <Input
-                  value={draft.driver}
-                  onChange={(e) => setDraft((p) => ({ ...p, driver: e.target.value }))}
-                  placeholder="Optional"
-                />
-              </div>
-              <div>
-                <Label>Driver Phone</Label>
-                <Input
-                  value={draft.driverPhone || ''}
-                  inputMode="numeric"
-                  maxLength={11}
-                  onChange={(e) => setDraft((p) => ({ ...p, driverPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
-                  placeholder="03XXXXXXXXX"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <Label>RD (Destination Selling Party)</Label>
-                <fieldset disabled={isEdit && Boolean(existingTrip.sales?.length)} className="m-0 min-w-0 border-0 p-0">
-                  <PartySelectWithCreate
-                    role="Receiver"
-                    value={draft.rdId}
-                    onChange={(id) => setDraft((p) => ({ ...p, rdId: id }))}
-                    placeholder="Select RD (required before Saafi Bikri)..."
-                  />
-                </fieldset>
-              </div>
-              <div>
-                <Label>Trip Notes</Label>
-                <Input
-                  value={draft.notes}
-                  onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
-                  placeholder="Optional remarks"
-                />
-              </div>
-            </div>
-
             {/* Position cards matching V33 .trip23-choice */}
             <fieldset disabled={isEdit} className="m-0 min-w-0 border-0 p-0 space-y-4">
             <div>
@@ -1231,6 +1144,96 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
               </div>
             )}
             </fieldset>
+
+            <div className="mt-2 grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <Label>Registration Date *</Label>
+                <Input
+                  type="date"
+                  value={draft.date}
+                  readOnly={lockRegistrationDate}
+                  disabled={lockRegistrationDate}
+                  onChange={(e) => {
+                    if (!lockRegistrationDate) setDraft((p) => ({ ...p, date: e.target.value }));
+                  }}
+                />
+              </div>
+              {isEdit && <div>
+                <Label>New Entries Posting Date *</Label>
+                <Input type="date" value={additionDate} min={draft.date} max={todayKarachi()} onChange={e => setAdditionDate(e.target.value)} />
+              </div>}
+              <div>
+                <Label>Truck Registration *</Label>
+                <Input
+                  value={draft.truck}
+                  onChange={(e) => setDraft((p) => ({ ...p, truck: e.target.value }))}
+                  placeholder="e.g. LES-4412"
+                />
+              </div>
+              <div>
+                <Label>Origin City *</Label>
+                <Input
+                  value={draft.from}
+                  onChange={(e) => setDraft((p) => ({ ...p, from: e.target.value }))}
+                  placeholder="e.g. Multan"
+                />
+              </div>
+              <div>
+                <Label>Destination City *</Label>
+                <Input
+                  value={draft.to}
+                  onChange={(e) => setDraft((p) => ({ ...p, to: e.target.value }))}
+                  placeholder="e.g. Karachi"
+                />
+              </div>
+              <div>
+                <Label>Driver Name</Label>
+                <Input
+                  value={draft.driver}
+                  onChange={(e) => setDraft((p) => ({ ...p, driver: e.target.value }))}
+                  placeholder="Optional"
+                />
+              </div>
+              <div>
+                <Label>Driver Phone</Label>
+                <Input
+                  value={draft.driverPhone || ''}
+                  inputMode="numeric"
+                  maxLength={11}
+                  onChange={(e) => setDraft((p) => ({ ...p, driverPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
+                  placeholder="03XXXXXXXXX"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <Label>RD (Destination Selling Party)</Label>
+                <fieldset disabled={isEdit && Boolean(existingTrip.sales?.length)} className="m-0 min-w-0 border-0 p-0">
+                  <PartySelectWithCreate
+                    role="Receiver"
+                    value={draft.rdId}
+                    onChange={(id) => setDraft((p) => ({ ...p, rdId: id }))}
+                    placeholder="Select RD (required before Saafi Bikri)..."
+                  />
+                </fieldset>
+              </div>
+              <div>
+                <Label>Trip Notes</Label>
+                <Input
+                  value={draft.notes}
+                  onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional remarks"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <Label>Trip ID</Label>
+                <Input value={displayTripId} readOnly />
+              </div>
+            </div>
           </div>
         </SectionPanel>
       )}
