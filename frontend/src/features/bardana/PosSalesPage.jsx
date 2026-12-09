@@ -165,7 +165,7 @@ export function PosSalesPage() {
   const saleMutation = useMutation({
     retry: false,
     mutationFn: (payload) => erpService.inventory.sale(payload),
-    onSuccess: (_result, payload) => {
+    onSuccess: (_result, _payload) => {
       completedDraft.current = retryIntent.current?.draftId;
       retryIntent.current = null;
       queryClient.invalidateQueries({ queryKey: ['finance'] });

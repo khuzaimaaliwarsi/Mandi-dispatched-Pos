@@ -60,7 +60,7 @@ function TripVoidDialogInner({ trip, onClose }) {
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
-      title={`Void Saafi Bikri — ${trip.id}`}
+      title={`Void Saafi Bikri — ${trip.displayRef || trip.display_code || trip.tripCode || trip.id}`}
       subtitle={`RD: ${trip.rdName || trip.rd?.name || 'RD'}`}
       className="max-w-[540px]"
     >

@@ -189,7 +189,18 @@ export function SaafiBikriPage() {
     const rec = sumBy(s.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
     const net = D(s.net ?? s.amount ?? 0);
     const due = sub(net, rec);
-    const status = due.lte(0) ? 'Received' : rec.gt(0) ? 'Partial' : 'Unpaid';
+    const status = totals?.tripVoid
+      ? Number(totals.tripVoid.actualRefund || 0) > 0 &&
+        Number(totals.tripVoid.cancelledDue || 0) <= 0
+        ? 'Voided / Refunded'
+        : Number(totals.tripVoid.actualRefund || 0) > 0
+          ? 'Voided / Partial Refund'
+          : 'Voided / Cancelled'
+      : due.lte(0)
+        ? 'Received'
+        : rec.gt(0)
+          ? 'Partial'
+          : 'Unpaid';
     return {
       ...s,
       serial: idx + 1,

@@ -172,7 +172,18 @@ export function ViewTripPage() {
       serial: idx + 1,
       received: toFixed2(rec),
       outstanding: toFixed2(due),
-      status: due.lte(0) ? 'Received' : rec.gt(0) ? 'Partial' : 'Unpaid',
+      status: totals?.tripVoid
+        ? Number(totals.tripVoid.actualRefund || 0) > 0 &&
+          Number(totals.tripVoid.cancelledDue || 0) <= 0
+          ? 'Voided / Refunded'
+          : Number(totals.tripVoid.actualRefund || 0) > 0
+            ? 'Voided / Partial Refund'
+            : 'Voided / Cancelled'
+        : due.lte(0)
+          ? 'Received'
+          : rec.gt(0)
+            ? 'Partial'
+            : 'Unpaid',
     };
   });
 
@@ -291,7 +302,7 @@ export function ViewTripPage() {
 
       {totals?.tripVoid && (
         <div className="rounded-[6px] border border-[#f2d3d3] bg-[var(--erp-danger-soft)] px-4 py-2.5 text-[12.5px] text-[var(--erp-danger)]">
-          <strong>Saafi Bikri voided ({totals.tripVoid.id}):</strong> Effective{' '}
+          <strong>Saafi Bikri voided ({totals.tripVoid.displayRef || totals.tripVoid.displayCode || totals.tripVoid.id}):</strong> Effective{' '}
           {totals.tripVoid.date} · Refunded Rs. {formatPkr(totals.tripVoid.refund)} · Cancelled AR
           Rs. {formatPkr(totals.tripVoid.cancelled)} · Reason: {totals.tripVoid.reason}. Incurred
           trip costs remain recorded.

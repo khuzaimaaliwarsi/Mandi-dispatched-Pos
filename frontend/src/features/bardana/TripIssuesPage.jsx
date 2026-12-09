@@ -50,7 +50,7 @@ function ReconcileIssueDialog({ issue, open, onOpenChange }) {
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`Reconcile Bardana — ${issue.tripId}`}
+      title={`Reconcile Bardana — ${issue.tripDisplayRef || issue.tripCode || issue.tripId}`}
       subtitle={`${issue.itemName} · Pending at site: ${issue.pending} pcs`}
       className="max-w-[460px]"
     >
@@ -157,7 +157,11 @@ export function TripIssuesPage() {
 
   const columns = [
     { accessorKey: 'date', header: 'Issue Date' },
-    { accessorKey: 'tripId', header: 'Trip ID' },
+    {
+      accessorKey: 'tripDisplayRef',
+      header: 'Trip ID',
+      cell: ({ row }) => row.original.tripDisplayRef || row.original.tripCode || row.original.tripId,
+    },
     { accessorKey: 'truck', header: 'Truck' },
     {
       accessorKey: 'tripStatus',
