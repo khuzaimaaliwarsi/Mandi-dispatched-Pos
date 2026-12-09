@@ -29,7 +29,8 @@ export function TripPaymentsDialog({ trip, totals, open, onOpenChange, onReceive
     {
       id: 'allocations',
       header: 'Allocated to',
-      cell: ({ row }) => row.original.allocations.join(' · '),
+      cell: ({ row }) =>
+        (Array.isArray(row.original.allocations) ? row.original.allocations : []).join(' · ') || '—',
     },
     {
       accessorKey: 'amount',

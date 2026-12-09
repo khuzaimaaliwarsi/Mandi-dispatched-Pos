@@ -29,7 +29,8 @@ export function PartyPaymentsDialog({ party, open, onOpenChange }) {
     {
       id: 'bills',
       header: 'Allocated bills',
-      cell: ({ row }) => row.original.bills.join(' · '),
+      cell: ({ row }) =>
+        (Array.isArray(row.original.bills) ? row.original.bills : []).join(' · ') || '—',
     },
     {
       accessorKey: 'paid',
