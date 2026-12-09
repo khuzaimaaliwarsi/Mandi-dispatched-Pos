@@ -639,7 +639,7 @@ export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, ca
     const salesRes = await client.query('SELECT COALESCE(SUM(net_amount), 0)::numeric(18,2) AS total FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
     const originalNet = D(salesRes.rows[0].total);
     const dueRes = await client.query(
-        `SELECT COALESCE(SUM(o.original_amount - COALESCE((SELECT SUM(CASE WHEN va.allocation_kind='SETTLEMENT' THEN va.amount WHEN va.allocation_kind='REVERSAL' THEN -va.amount ELSE 0 END) FROM public.voucher_allocations va WHERE va.obligation_id = o.id), 0)), 0)::numeric(18,2) AS due
+        `SELECT COALESCE(SUM(o.original_amount - COALESCE((SELECT SUM(CASE WHEN va.allocation_kind='SETTLEMENT' THEN va.amount WHEN va.allocation_kind='REVERSAL' THEN -va.amount ELSE 0 END) FROM public.voucher_allocations va WHERE va.obligation_id = o.id), 0) - COALESCE((SELECT SUM(CASE WHEN oc.reversal_of_credit_id IS NULL THEN oc.amount ELSE -oc.amount END) FROM public.obligation_credits oc WHERE oc.obligation_id = o.id), 0)), 0)::numeric(18,2) AS due
          FROM public.obligations o WHERE o.trip_id = $1 AND o.obligation_kind = 'SAAFI_BIKRI'`,
         [tripId]
     );
