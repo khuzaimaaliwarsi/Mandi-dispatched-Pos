@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { D, sub, sumBy, toFixed2 } from '@/domain/money';
 import { calcPurchaseLine, canCloseTrip, canStartTrip, getPendingBardanaQty } from '@/domain/trips';
-import { todayKarachi } from '@/domain/dates';
+import { todayKarachi, formatKarachiDateTime } from '@/domain/dates';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
 import { DataTable } from '@/components/shared/DataTable';
@@ -329,11 +329,12 @@ export function ViewTripPage() {
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Driver</div>
             <div className="font-semibold">{trip.driver || '—'}</div>
+            <div className="text-[12px]">{trip.driverPhone || '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Departure</div>
             <div className="font-semibold">
-              {trip.dispatchAt?.replace('T', ' ') || trip.dispatchDate || '—'}
+              {trip.dispatchAt ? formatKarachiDateTime(trip.dispatchAt) : trip.dispatchDate || '—'}
             </div>
           </div>
           <div>

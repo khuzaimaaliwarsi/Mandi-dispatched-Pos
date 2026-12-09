@@ -79,6 +79,7 @@ export async function createTrip(
         originCity,
         destinationCity,
         driver = '',
+        driverPhone = '',
         notes = '',
         rdPartyId = null,
         position = 'Dispatched',
@@ -115,9 +116,9 @@ export async function createTrip(
     const finalStatus = position === 'At Store' ? 'At Store' : 'Dispatched';
     await client.query(
         `INSERT INTO public.trips
-            (document_id, registered_date, truck_registration, origin_city, destination_city, driver, notes, rd_party_id, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [tripDoc.id, registeredDate, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, finalStatus]
+            (document_id, registered_date, truck_registration, origin_city, destination_city, driver, notes, rd_party_id, status, driver_phone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [tripDoc.id, registeredDate, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, finalStatus, driverPhone]
     );
 
     const teRes = await client.query(
@@ -149,6 +150,26 @@ export async function createTrip(
         );
     }
 
+    const totalWip = await postTripCostLines(client, { tripDoc, displayCode, registeredDate, goods, expenses, bardanaItems, actorUserId, requestId, postingEventId: regEvt.id });
+
+    await recordAuditEvent(client, {
+        actorUserId,
+        action: 'CREATE_TRIP',
+        targetDocumentId: tripDoc.id,
+        targetEntity: 'trips',
+        targetId: tripDoc.id,
+        requestId,
+        safeChangeSummary: { displayCode, status: finalStatus, totalWip: toFixed2(totalWip) }
+    });
+
+    return { id: tripDoc.id, documentId: tripDoc.id, displayCode, status: finalStatus };
+}
+
+// Both registration and later additions use the same posting engine. Never rewrite posted rows.
+async function postTripCostLines(client, {
+    tripDoc, displayCode, registeredDate, goods = [], expenses = [], bardanaItems = [],
+    actorUserId, requestId, postingEventId, goodsOffset = 0, expenseOffset = 0
+}) {
     const sys = await resolveSystemAccounts(client, ['WIP', 'AP']);
     let totalWip = D(0);
     const journalLines = [];
@@ -164,7 +185,7 @@ export async function createTrip(
 
         const lineDoc = await createBusinessDocument(client, {
             kind: 'TRIP_PURCHASE_LINE',
-            displayCode: `${displayCode}-G${i + 1}`,
+            displayCode: `${displayCode}-G${goodsOffset + i + 1}`,
             createdBy: actorUserId
         });
         const lineEvt = await createPostingEvent(client, {
@@ -183,7 +204,7 @@ export async function createTrip(
             [
                 lineDoc.id,
                 tripDoc.id,
-                i + 1,
+                goodsOffset + i + 1,
                 g.supplierId || null,
                 supplierName,
                 g.commodity,
@@ -252,7 +273,7 @@ export async function createTrip(
             const brokerName = await partyName(client, g.brokerId, 'Broker');
             const brkDoc = await createBusinessDocument(client, {
                 kind: 'TRIP_BROKERAGE',
-                displayCode: `${displayCode}-B${i + 1}`,
+                displayCode: `${displayCode}-B${goodsOffset + i + 1}`,
                 createdBy: actorUserId
             });
             const brkEvt = await createPostingEvent(client, {
@@ -301,7 +322,7 @@ export async function createTrip(
 
         const exDoc = await createBusinessDocument(client, {
             kind: 'TRIP_EXPENSE',
-            displayCode: `${displayCode}-E${i + 1}`,
+            displayCode: `${displayCode}-E${expenseOffset + i + 1}`,
             createdBy: actorUserId
         });
         const exEvt = await createPostingEvent(client, {
@@ -345,7 +366,7 @@ export async function createTrip(
 
     if (journalLines.length >= 2) {
         await postJournalEntry(client, {
-            postingEventId: regEvt.id,
+            postingEventId,
             entryKind: 'TRIP_WIP',
             lines: journalLines
         });
@@ -357,17 +378,7 @@ export async function createTrip(
         if (b.usedQty || b.returnQty) await reconcileTripIssue(client, { issueId: issue.documentId, effectiveDate: registeredDate, usedQty: b.usedQty, returnQty: b.returnQty, actorUserId, requestId });
     }
 
-    await recordAuditEvent(client, {
-        actorUserId,
-        action: 'CREATE_TRIP',
-        targetDocumentId: tripDoc.id,
-        targetEntity: 'trips',
-        targetId: tripDoc.id,
-        requestId,
-        safeChangeSummary: { displayCode, status: finalStatus, totalWip: toFixed2(totalWip) }
-    });
-
-    return { id: tripDoc.id, documentId: tripDoc.id, displayCode, status: finalStatus };
+    return totalWip;
 }
 
 export async function appendSaafiBikri(
@@ -464,6 +475,10 @@ export async function closeTrip(client, { tripId, effectiveDate, actorUserId, re
         throw new ValidationError('Reconcile all pending Bardana before closing trip');
     }
 
+    const laterAdditions = await client.query(`SELECT 1 FROM public.posting_events
+        WHERE document_id = $1 AND event_kind = 'TRIP_COST_ADDITION' AND effective_date > $2::date LIMIT 1`, [tripId, effectiveDate]);
+    if (laterAdditions.rows.length) throw new ValidationError('Closure date cannot precede added trip costs');
+
     const wipRes = await client.query(
         `SELECT COALESCE(SUM(l.debit - l.credit), 0)::numeric(18,2) AS wip_bal
          FROM public.journal_lines l
@@ -519,16 +534,44 @@ export async function closeTrip(client, { tripId, effectiveDate, actorUserId, re
 
 export async function updateTrip(
     client,
-    { tripId, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, version, actorUserId, requestId }
+    { tripId, truckRegistration, originCity, destinationCity, driver, driverPhone, notes, rdPartyId, version, additions, actorUserId, requestId }
 ) {
     const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
     const trip = tRes.rows[0];
     if (trip.status === 'Closed') throw new ValidationError('Closed trip cannot be edited');
-    if (version !== undefined && Number(trip.version) !== Number(version)) {
+    if (version !== undefined && String(trip.version) !== String(version)) {
         throw new ConflictError('VERSION_CONFLICT', 'Trip was modified by another request');
     }
 
+    if (rdPartyId !== undefined && rdPartyId !== trip.rd_party_id) {
+        const sales = await client.query('SELECT 1 FROM public.rd_sale_updates WHERE trip_id = $1 LIMIT 1', [tripId]);
+        if (sales.rows.length) throw new ValidationError('RD cannot be changed after Saafi Bikri has been posted');
+        if (rdPartyId) await partyName(client, rdPartyId, 'Receiver');
+    }
+    if (additions) {
+        const { effectiveDate, goods = [], expenses = [], bardanaItems = [] } = additions;
+        if (goods.length || expenses.length || bardanaItems.length) {
+            const registration = trip.registered_date instanceof Date ? trip.registered_date.toISOString().slice(0, 10) : String(trip.registered_date).slice(0, 10);
+            const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+            if (effectiveDate < registration || effectiveDate > today) throw new ValidationError('New cost date must be between trip registration and today');
+            const offsets = await client.query(`SELECT d.display_code,
+                (SELECT COALESCE(MAX(line_number), 0)::int FROM public.trip_purchase_lines WHERE trip_id = d.id) AS goods_offset,
+                (SELECT COUNT(*)::int FROM public.trip_expenses WHERE trip_id = d.id) AS expense_offset
+                FROM public.business_documents d WHERE d.id = $1`, [tripId]);
+            const row = offsets.rows[0];
+            if (!row) throw new NotFoundError('Trip document not found');
+            const event = await createPostingEvent(client, {
+                documentId: tripId, eventKind: 'TRIP_COST_ADDITION', effectiveDate, actorUserId,
+                eventKey: `trip:additions:${tripId}:${trip.version}`
+            });
+            await postTripCostLines(client, {
+                tripDoc: { id: tripId }, displayCode: row.display_code, registeredDate: effectiveDate,
+                goods, expenses, bardanaItems, actorUserId, requestId, postingEventId: event.id,
+                goodsOffset: Number(row.goods_offset), expenseOffset: Number(row.expense_offset)
+            });
+        }
+    }
     const res = await client.query(
         `UPDATE public.trips
          SET truck_registration = COALESCE($2, truck_registration),
@@ -536,27 +579,32 @@ export async function updateTrip(
              destination_city = COALESCE($4, destination_city),
              driver = COALESCE($5, driver),
              notes = COALESCE($6, notes),
-             rd_party_id = COALESCE($7, rd_party_id),
+             rd_party_id = CASE WHEN $8::boolean THEN $7::uuid ELSE rd_party_id END,
+             driver_phone = COALESCE($9, driver_phone),
              version = version + 1
          WHERE document_id = $1
          RETURNING *`,
-        [tripId, truckRegistration ?? null, originCity ?? null, destinationCity ?? null, driver ?? null, notes ?? null, rdPartyId ?? null]
+        [tripId, truckRegistration ?? null, originCity ?? null, destinationCity ?? null, driver ?? null, notes ?? null, rdPartyId ?? null, rdPartyId !== undefined, driverPhone ?? null]
     );
-    await recordAuditEvent(client, { actorUserId, action: 'UPDATE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });
-    return res.rows[0];
+    await recordAuditEvent(client, { actorUserId, action: 'UPDATE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId, safeChangeSummary: additions ? { effectiveDate: additions.effectiveDate, newGoods: additions.goods?.length || 0, newExpenses: additions.expenses?.length || 0, newBardanaIssues: additions.bardanaItems?.length || 0 } : {} });
+    const row = res.rows[0];
+    return { ...row, id: row.document_id, documentId: row.document_id };
 }
 
-export async function dispatchTrip(client, { tripId, effectiveDate, actorUserId, requestId }) {
-    const tRes = await client.query('SELECT status FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+export async function dispatchTrip(client, { tripId, effectiveDate, dispatchTime, actorUserId, requestId }) {
+    const tRes = await client.query('SELECT status, registered_date FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
+    const registration = tRes.rows[0].registered_date;
+    const registeredDate = registration instanceof Date ? registration.toISOString().slice(0, 10) : String(registration).slice(0, 10);
+    if (effectiveDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
     const fromStatus = tRes.rows[0].status;
     if (!['Open', 'At Store'].includes(fromStatus)) throw new ValidationError(`Cannot dispatch trip from status ${fromStatus}`);
 
     const evt = await createPostingEvent(client, { documentId: tripId, eventKind: 'TRIP_DISPATCH', effectiveDate, actorUserId, eventKey: `trip:dispatch:${tripId}` });
     await client.query(
         `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
-         VALUES ($1, $2, 'DISPATCH', $3, 'Dispatched', $4, now())`,
-        [tripId, evt.id, fromStatus, effectiveDate]
+         VALUES ($1, $2, 'DISPATCH', $3, 'Dispatched', $4, COALESCE($5::timestamptz, now()))`,
+        [tripId, evt.id, fromStatus, effectiveDate, dispatchTime ? `${effectiveDate}T${dispatchTime}:00+05:00` : null]
     );
     await client.query("UPDATE public.trips SET status = 'Dispatched', version = version + 1 WHERE document_id = $1", [tripId]);
     await recordAuditEvent(client, { actorUserId, action: 'DISPATCH_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });

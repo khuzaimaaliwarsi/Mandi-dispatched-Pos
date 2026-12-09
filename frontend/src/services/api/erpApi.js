@@ -198,15 +198,24 @@ export const erpApi = {
   trips: {
     getNextId: () => Promise.resolve('AUTO'),
     list: (filters = {}) => apiRequest(`/api/v1/trips${qs(filters)}`).then((r) => r.trips),
-    get: (id) => apiRequest(`/api/v1/trips/${id}`).then((r) => r.trip),
+    get: (id) => {
+      if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));
+      return apiRequest(`/api/v1/trips/${id}`).then((r) => r.trip);
+    },
     create: (payload) =>
       apiRequest('/api/v1/trips', { method: 'POST', body: payload }).then((r) => r.trip),
-    update: (id, payload) =>
-      apiRequest(`/api/v1/trips/${id}`, { method: 'PATCH', body: payload }).then((r) => r.trip),
-    dispatch: (id, payload) =>
-      apiRequest(`/api/v1/trips/${id}/dispatch`, { method: 'POST', body: payload }).then(
+    update: (id, payload) => {
+      if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));
+      return apiRequest(`/api/v1/trips/${id}`, { method: 'PATCH', body: payload }).then(
         (r) => r.trip
-      ),
+      );
+    },
+    dispatch: (id, payload) => {
+      if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));
+      return apiRequest(`/api/v1/trips/${id}/dispatch`, { method: 'POST', body: payload }).then(
+        (r) => r.trip
+      );
+    },
     arrive: (id, payload) =>
       apiRequest(`/api/v1/trips/${id}/arrive`, { method: 'POST', body: payload }).then(
         (r) => r.trip

@@ -16,12 +16,15 @@ import {
     voidSaafiBikri
 } from '../services/tripService.js';
 
+const driverPhoneSchema = z.string().regex(/^[0-9]{0,11}$/, 'Driver phone must contain at most 11 digits');
+
 export const createTripSchema = z.object({
     registeredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     truckRegistration: z.string().trim().min(1).max(40),
     originCity: z.string().trim().min(1).max(80),
     destinationCity: z.string().trim().min(1).max(80),
     driver: z.string().max(80).optional(),
+    driverPhone: driverPhoneSchema.optional(),
     notes: z.string().max(300).optional(),
     rdPartyId: z.string().uuid().nullable().optional(),
     position: z.enum(['At Store', 'Dispatched']).default('Dispatched'),
@@ -71,6 +74,24 @@ export const createTripSchema = z.object({
     idempotencyKey: z.string().trim().min(1).max(120).optional()
 });
 
+export const updateTripSchema = z.object({
+    truckRegistration: z.string().trim().min(1).max(40).optional(),
+    originCity: z.string().trim().min(1).max(80).optional(),
+    destinationCity: z.string().trim().min(1).max(80).optional(),
+    driver: z.string().max(80).optional(),
+    driverPhone: driverPhoneSchema.optional(),
+    notes: z.string().max(300).optional(),
+    rdPartyId: z.string().uuid().nullable().optional(),
+    additions: z.object({
+        effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        goods: z.array(createTripSchema.shape.goods.element.strict()).max(200).default([]),
+        expenses: z.array(createTripSchema.shape.expenses.unwrap().element.strict()).max(200).default([]),
+        bardanaItems: z.array(createTripSchema.shape.bardanaItems.unwrap().element.strict()).max(200).default([]),
+    }).strict().optional(),
+    idempotencyKey: z.string().trim().min(1).max(120).optional(),
+    version: z.union([z.string().regex(/^[1-9]\d*$/), z.number().int().positive()])
+}).strict().refine((v) => !v.additions || Boolean(v.idempotencyKey), { path: ['idempotencyKey'], message: 'Required for posting new trip costs' });
+
 const saafiSchema = z.object({
     effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     netAmount: z.union([z.string(), z.number()]),
@@ -85,6 +106,14 @@ const closeSchema = z.object({
 
 export function createTripRouter({ dbPool = pool } = {}) {
     const router = Router();
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    router.param('id', (req, res, next, id) => {
+        if (!uuidRe.test(String(id || ''))) {
+            return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid trip ID format' } });
+        }
+        return next();
+    });
 
     router.get('/', async (req, res, next) => {
         try {
@@ -155,19 +184,22 @@ export function createTripRouter({ dbPool = pool } = {}) {
         }
     });
 
-    router.patch('/:id', async (req, res, next) => {
+    router.patch('/:id', validateBody(updateTripSchema), async (req, res, next) => {
         try {
-            const trip = await withTransaction(
-                (client) => updateTrip(client, { tripId: req.params.id, ...req.body, actorUserId: req.user.id, requestId: req.requestId }),
-                { dbPool }
-            );
+            const { idempotencyKey, ...payload } = req.validatedBody;
+            const trip = await withTransaction(async (client) => {
+                const work = () => updateTrip(client, { ...payload, tripId: req.params.id, actorUserId: req.user.id, requestId: req.requestId });
+                if (!idempotencyKey) return work();
+                const result = await withIdempotency(client, { userId: req.user.id, command: 'UPDATE_TRIP', requestKey: idempotencyKey, payload: { tripId: req.params.id, ...payload } }, work);
+                return result.response;
+            }, { dbPool });
             return res.json({ trip });
         } catch (err) {
             return next(err);
         }
     });
 
-    router.post('/:id/dispatch', validateBody(closeSchema), async (req, res, next) => {
+    router.post('/:id/dispatch', validateBody(closeSchema.extend({ dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional() })), async (req, res, next) => {
         try {
             const trip = await withTransaction(
                 (client) => dispatchTrip(client, { tripId: req.params.id, ...req.validatedBody, actorUserId: req.user.id, requestId: req.requestId }),

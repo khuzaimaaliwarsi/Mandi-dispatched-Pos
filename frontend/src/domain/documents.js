@@ -122,7 +122,7 @@ function buildTripDocument(trip, state) {
     kind: 'trip',
     id: trip.id,
     title: 'Trip Statement',
-    ref: trip.id,
+    ref: trip.code || trip.display_code || trip.id,
     date: trip.date,
     status: trip.status,
     partyName: trip.rd?.name || 'RD Not Assigned',
@@ -132,6 +132,7 @@ function buildTripDocument(trip, state) {
       { label: 'Truck Registration', value: trip.truck || '—' },
       { label: 'Route', value: `${trip.from || '—'} → ${trip.to || '—'}` },
       { label: 'Driver', value: trip.driver || '—' },
+      { label: 'Driver Phone', value: trip.driverPhone || '—' },
       {
         label: 'Dispatch / Arrival',
         value: `${trip.dispatchDate || '—'} / ${trip.arrivalDate || '—'}`,

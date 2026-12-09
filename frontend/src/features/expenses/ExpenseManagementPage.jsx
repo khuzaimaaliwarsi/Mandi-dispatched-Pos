@@ -49,6 +49,7 @@ export function ExpenseManagementPage() {
     narration: '',
   });
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [filter, setFilter] = useState({
     from: '',
@@ -91,17 +92,35 @@ export function ExpenseManagementPage() {
       }));
       setFormError('');
     },
-    onError: (err) => setFormError(err.message || 'Unable to record expense.'),
+    onError: (err) => {
+      setFormError(err.message || 'Unable to record expense.');
+      if (err?.fieldErrors && typeof err.fieldErrors === 'object') {
+        setFieldErrors(err.fieldErrors);
+      }
+    },
   });
 
   const handleRecordSubmit = (e) => {
     e.preventDefault();
     setFormError('');
+    const nextErrors = {};
+    if (!form.date) nextErrors.effectiveDate = 'Date is required.';
+    if (!activeCategory) nextErrors.categoryId = 'Category is required.';
+    if (!activeAccount) nextErrors.cashBankAccountId = 'Cash / Bank Account is required.';
+    const amt = Number(form.amount);
+    if (!form.amount || !Number.isFinite(amt) || amt <= 0) {
+      nextErrors.amount = 'Amount must be greater than 0.';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors({});
     recordMutation.mutate({
       categoryId: activeCategory,
       cashBankAccountId: activeAccount,
       effectiveDate: form.date,
-      payee: form.payee,
+      payee: form.payee || '',
       amount: form.amount,
       reference: form.reference,
       narration: form.narration,
@@ -237,9 +256,16 @@ export function ExpenseManagementPage() {
                 min="0.01"
                 step="0.01"
                 value={form.amount}
-                onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
+                onChange={(e) => {
+                  setForm((p) => ({ ...p, amount: e.target.value }));
+                  setFieldErrors((fe) => ({ ...fe, amount: undefined }));
+                }}
+                className={fieldErrors.amount ? 'border-red-500' : ''}
                 placeholder="0.00"
               />
+              {fieldErrors.amount && (
+                <p className="mt-1 text-[11px] text-red-600">{fieldErrors.amount}</p>
+              )}
             </div>
           </div>
 
@@ -249,7 +275,11 @@ export function ExpenseManagementPage() {
               <Select
                 id="exp-acc"
                 value={activeAccount}
-                onChange={(e) => setForm((p) => ({ ...p, cashBankAccount: e.target.value }))}
+                onChange={(e) => {
+                  setForm((p) => ({ ...p, cashBankAccount: e.target.value }));
+                  setFieldErrors((fe) => ({ ...fe, cashBankAccountId: undefined }));
+                }}
+                className={fieldErrors.cashBankAccountId ? 'border-red-500' : ''}
               >
                 <option value="">Select account...</option>
                 {liquidityAccounts.map((acc) => (
@@ -258,6 +288,9 @@ export function ExpenseManagementPage() {
                   </option>
                 ))}
               </Select>
+              {fieldErrors.cashBankAccountId && (
+                <p className="mt-1 text-[11px] text-red-600">{fieldErrors.cashBankAccountId}</p>
+              )}
             </div>
             <div>
               <Label htmlFor="exp-ref">Reference</Label>

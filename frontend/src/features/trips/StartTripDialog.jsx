@@ -19,6 +19,7 @@ function StartTripDialogInner({ trip, onOpenChange }) {
   const mutation = useMutation({
     mutationFn: () =>
       erpService.trips.dispatch(trip.id, {
+        effectiveDate: dispatchDate,
         dispatchDate,
         dispatchTime,
       }),
@@ -50,7 +51,7 @@ function StartTripDialogInner({ trip, onOpenChange }) {
     <Dialog
       open
       onOpenChange={onOpenChange}
-      title={`Start Trip — ${trip.id}`}
+      title={`Start Trip — ${trip.code || trip.display_code || 'Trip'}`}
       subtitle={`${trip.truck} · ${trip.from} → ${trip.to}${trip.storeName ? ` (Held at ${trip.storeName})` : ''}`}
       className="max-w-[460px]"
     >

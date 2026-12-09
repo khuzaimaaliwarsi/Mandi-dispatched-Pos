@@ -14,6 +14,7 @@ export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
     originCity: draft.from,
     destinationCity: draft.to,
     driver: draft.driver,
+    driverPhone: draft.driverPhone || '',
     notes: draft.notes,
     rdPartyId: draft.rdId || null,
     position,

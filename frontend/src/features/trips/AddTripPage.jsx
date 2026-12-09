@@ -34,7 +34,8 @@ const EXPENSE_ROLE_OPTIONS = [
   { role: 'Selector', label: 'Selector' },
   { role: 'Transporter', label: 'Transporter / Truck Rent' },
   { role: 'Direct Vendor', label: 'Direct Vendor' },
-  { role: 'Other', label: 'Other Direct Cost' },
+  { role: 'Other', expenseType: 'AllahoAkbar', label: 'AllahoAkbar' },
+  { role: 'Other', expenseType: 'Other Direct Cost', label: 'Other Direct Cost' },
 ];
 
 function createEmptyGoodLine(defaultUnit = { name: 'KG', kgPerUnit: 1 }) {
@@ -91,6 +92,7 @@ function buildInitialDraft(existingTrip) {
       from: '',
       to: '',
       driver: '',
+      driverPhone: '',
       rdId: '',
       notes: '',
       position: 'At Store',
@@ -112,6 +114,7 @@ function buildInitialDraft(existingTrip) {
     from: existingTrip.from || '',
     to: existingTrip.to || '',
     driver: existingTrip.driver || '',
+    driverPhone: existingTrip.driverPhone || existingTrip.driver_phone || '',
     rdId: existingTrip.rd?.id || '',
     notes: existingTrip.notes || '',
     position:
@@ -123,7 +126,9 @@ function buildInitialDraft(existingTrip) {
     storeLocation: existingTrip.storeLocation || '',
     storePhone: existingTrip.storePhone || '',
     dispatchDate: existingTrip.dispatchDate || todayKarachi(),
-    dispatchTime: existingTrip.dispatchAt?.split('T')[1] || '09:00',
+    dispatchTime: existingTrip.dispatchAt
+      ? new Date(existingTrip.dispatchAt).toLocaleTimeString('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      : '09:00',
     goods: (existingTrip.goods || []).map((g, i) => {
       const calc = calcPurchaseLine(g);
       const paid = sumBy(g.payments || [], (p) => p.amount || 0);
@@ -155,7 +160,7 @@ function buildInitialDraft(existingTrip) {
         paymentAccount: e.payments?.[0]?.method || '',
       };
     }),
-    bardanaItems: [],
+    bardanaItems: (existingTrip.issues || []).map((issue, i) => ({ ...issue, localKey: issue.id || `eb-${i}` })),
   };
 }
 
@@ -164,7 +169,7 @@ export function AddTripPage() {
   const isEdit = Boolean(tripId);
   const navigate = useNavigate();
 
-  const { data: existingTrip, isLoading: loadingExisting } = useQuery({
+  const { data: existingTrip, isLoading: loadingExisting, error: loadError } = useQuery({
     queryKey: ['trips', 'detail', tripId],
     queryFn: () => erpService.trips.get(tripId),
     enabled: isEdit,
@@ -187,20 +192,24 @@ export function AddTripPage() {
     );
   }
 
+  if (isEdit && !existingTrip) {
+    return <SectionPanel title="Unable to load trip"><p role="alert">{loadError?.message || 'Trip not found'}</p><Button onClick={() => navigate('/trips')}>Back to trips</Button></SectionPanel>;
+  }
+
   return (
     <TripWizardForm
       key={tripId || 'new'}
       tripId={tripId}
       isEdit={isEdit}
-      lockRegistrationDate={Boolean(
-        isEdit && ['Dispatched', 'Arrived', 'Closed'].includes(existingTrip?.status)
-      )}
+      lockRegistrationDate={isEdit}
+      existingTrip={existingTrip}
       initialDraft={buildInitialDraft(existingTrip)}
     />
   );
 }
 
-function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) {
+function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip }) {
+  const [existingTrip] = useState(loadedTrip);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -224,17 +233,18 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     queryFn: () => erpService.finance.listLiquidityAccounts(),
   });
 
-  const { data: stockItems = [] } = useQuery({
-    queryKey: ['inventory', 'itemsWithStock'],
-    queryFn: () => erpService.inventory.listItemsWithStock(todayKarachi()),
-  });
-
   const [draft, setDraft] = useState(initialDraft);
+  const [additionDate, setAdditionDate] = useState(() => todayKarachi());
+  const stockAsOf = isEdit ? additionDate : draft.date;
+  const { data: stockItems = [] } = useQuery({
+    queryKey: ['inventory', 'itemsWithStock', stockAsOf],
+    queryFn: () => erpService.inventory.listItemsWithStock(stockAsOf || todayKarachi()),
+  });
   const [createRequestKey] = useState(() => crypto.randomUUID());
 
   const { data: warehouseLotsMap = {} } = useQuery({
-    queryKey: ['inventory', 'lotsMap', draft.date],
-    queryFn: () => erpService.inventory.listWarehouseLotsMap(draft.date || todayKarachi()),
+    queryKey: ['inventory', 'lotsMap', isEdit ? additionDate : draft.date],
+    queryFn: () => erpService.inventory.listWarehouseLotsMap((isEdit ? additionDate : draft.date) || todayKarachi()),
   });
 
   const saveMutation = useMutation({
@@ -244,7 +254,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
       queryClient.invalidateQueries({ queryKey: ['trips'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      navigate(`/trips/${saved.id || saved.documentId}`);
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
+      queryClient.invalidateQueries({ queryKey: ['parties'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
+      const savedId = isEdit ? tripId : (saved?.id || saved?.documentId || saved?.document_id);
+      if (savedId) navigate(`/trips/${savedId}`);
+      else navigate('/trips');
     },
     onError: (err) => {
       setErrorMsg([err.message || 'Unable to save trip.', ...Object.entries(err.fieldErrors || {}).map(([key, value]) => `${key}: ${value}`)].join(' | '));
@@ -252,6 +267,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
   });
 
   const summary = useMemo(() => {
+    const posted = isEdit ? existingTrip?.totals : null;
     let totalWeightKg = D(0);
     let goodsTotal = D(0);
     let goodsPaid = D(0);
@@ -259,6 +275,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     let brokerPaid = D(0);
 
     for (const g of draft.goods) {
+      if (isEdit && g.id) continue;
       const qty = Number(g.entryQty || 0);
       const rate = Number(g.entryRate || 0);
       if (qty > 0 && rate >= 0) {
@@ -280,6 +297,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     let expensesTotal = D(0);
     let expensesPaid = D(0);
     for (const ex of draft.expenses) {
+      if (isEdit && ex.id) continue;
       const amt = round2(ex.amount || 0);
       expensesTotal = add(expensesTotal, amt);
       expensesPaid = add(expensesPaid, ex.payMode === 'full' ? amt : ex.paidAmount || 0);
@@ -287,8 +305,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
 
     let bardanaConsumedCost = D(0);
     const clonedLotsByItem = {};
-    const effectiveDate = draft.date || todayKarachi();
+    const effectiveDate = (isEdit ? additionDate : draft.date) || todayKarachi();
     for (const b of draft.bardanaItems) {
+      if (isEdit && b.id) continue;
       const used = Number(b.used || 0);
       if (!b.itemId || used <= 0) continue;
       if (!clonedLotsByItem[b.itemId]) {
@@ -321,19 +340,20 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     const externalPayable = rawPayable.lt(0) ? D(0) : round2(rawPayable);
 
     return {
-      totalWeightKg: totalWeightKg.toFixed(2),
-      goodsTotal: toFixed2(goodsTotal),
-      brokerTotal: toFixed2(brokerTotal),
-      expensesTotal: toFixed2(expensesTotal),
-      bardanaConsumedCost: toFixed2(bardanaConsumedCost),
-      totalCost: toFixed2(totalCost),
-      externalPaid: toFixed2(externalPaid),
-      externalPayable: toFixed2(externalPayable),
+      totalWeightKg: add(totalWeightKg, isEdit ? sumBy(existingTrip.goods || [], (g) => g.weight_kg || calcPurchaseLine(g).weightKg) : 0).toFixed(2),
+      goodsTotal: toFixed2(add(goodsTotal, posted?.goodsCost || 0)),
+      brokerTotal: toFixed2(add(brokerTotal, posted?.brokerageCost || 0)),
+      expensesTotal: toFixed2(add(expensesTotal, posted?.otherExpenses || 0)),
+      bardanaConsumedCost: toFixed2(add(bardanaConsumedCost, posted?.internalBardanaCost || 0)),
+      totalCost: toFixed2(add(totalCost, posted?.tripCost || 0)),
+      externalPaid: toFixed2(add(externalPaid, posted?.externalPaid || 0)),
+      externalPayable: toFixed2(add(externalPayable, posted?.tripPayable || 0)),
     };
-  }, [draft, stockItems, warehouseLotsMap]);
+  }, [draft, stockItems, warehouseLotsMap, isEdit, existingTrip, additionDate]);
 
   const updateGoodLine = (idx, patch) => {
     setDraft((prev) => {
+      if (isEdit && prev.goods[idx]?.id) return prev;
       const goods = [...prev.goods];
       goods[idx] = { ...goods[idx], ...patch };
       return { ...prev, goods };
@@ -355,6 +375,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
 
   const updateExpenseLine = (idx, patch) => {
     setDraft((prev) => {
+      if (isEdit && prev.expenses[idx]?.id) return prev;
       const expenses = [...prev.expenses];
       expenses[idx] = { ...expenses[idx], ...patch };
       return { ...prev, expenses };
@@ -363,6 +384,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
 
   const updateBardanaLine = (idx, patch) => {
     setDraft((prev) => {
+      if (isEdit && prev.bardanaItems[idx]?.id) return prev;
       const bardanaItems = [...prev.bardanaItems];
       bardanaItems[idx] = { ...bardanaItems[idx], ...patch };
       return { ...prev, bardanaItems };
@@ -371,6 +393,19 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
 
   const validateStep = (idx) => {
     setErrorMsg('');
+    if (isEdit && idx === 2) {
+      if (existingTrip.status === 'Closed') { setErrorMsg('Closed trips cannot be edited.'); return false; }
+      if (!additionDate || additionDate < draft.date || additionDate > todayKarachi()) { setErrorMsg('New entries posting date must be between registration and today.'); return false; }
+      if (!draft.truck.trim() || !draft.from.trim() || !draft.to.trim()) {
+        setErrorMsg('Truck registration, origin city and destination city are required.');
+        return false;
+      }
+      if (!/^[0-9]{0,11}$/.test(draft.driverPhone || '')) {
+        setErrorMsg('Driver phone must contain at most 11 digits.');
+        return false;
+      }
+      return true;
+    }
     if (idx === 0) {
       if (!draft.goods.length) {
         setErrorMsg('Add at least one commodity purchase line.');
@@ -378,6 +413,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
       }
       for (let i = 0; i < draft.goods.length; i += 1) {
         const g = draft.goods[i];
+        if (isEdit && g.id) continue;
         const qty = Number(g.entryQty);
         const rate = Number(g.entryRate);
         if (
@@ -412,6 +448,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     if (idx === 1) {
       for (let i = 0; i < draft.goods.length; i += 1) {
         const g = draft.goods[i];
+        if (isEdit && g.id) continue;
         const brokRate = Number(g.brokerageRatePerKg || 0);
         if (!Number.isFinite(brokRate) || brokRate < 0) {
           setErrorMsg(`Brokerage line #${i + 1}: Enter a non-negative rate per KG.`);
@@ -455,6 +492,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
     if (idx === 3) {
       for (let i = 0; i < draft.expenses.length; i += 1) {
         const ex = draft.expenses[i];
+        if (isEdit && ex.id) continue;
         const amt = round2(ex.amount || 0);
         if (amt.lte(0)) {
           setErrorMsg(`Expense #${i + 1}: Amount must be greater than zero.`);
@@ -480,6 +518,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
       const requestedByItem = new Map();
       for (let i = 0; i < draft.bardanaItems.length; i += 1) {
         const b = draft.bardanaItems[i];
+        if (isEdit && b.id) continue;
         const sent = Number(b.sent || 0);
         const used = Number(b.used || 0);
         const back = Number(b.back || 0);
@@ -522,6 +561,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
   };
 
   const handleSaveTrip = () => {
+    if (saveMutation.isPending) return;
     for (let i = 0; i < STEPS.length - 1; i += 1) {
       if (!validateStep(i)) {
         setStepIndex(i);
@@ -531,7 +571,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
 
     const payload = {
       ...draft,
-      goods: draft.goods.map((g) => {
+      goods: draft.goods.filter(g => !isEdit || !g.id).map((g) => {
         const calc = calcPurchaseLine(g);
         const paidAmount =
           g.payMode === 'full'
@@ -551,7 +591,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
           brokerPaidAmount,
         };
       }),
-      expenses: draft.expenses.map((ex) => ({
+      expenses: draft.expenses.filter(ex => !isEdit || !ex.id).map((ex) => ({
         ...ex,
         paidAmount:
           ex.payMode === 'full'
@@ -560,16 +600,27 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
               ? '0.00'
               : toFixed2(ex.paidAmount || 0),
       })),
+      bardanaItems: draft.bardanaItems.filter(b => !isEdit || !b.id),
     };
 
     try {
-      saveMutation.mutate(isEdit ? payload : buildTripCreatePayload(payload, units, liquidityAccounts, createRequestKey));
+      const prepared = buildTripCreatePayload(payload, units, liquidityAccounts, createRequestKey);
+      if (isEdit) {
+        const { goods, expenses, bardanaItems } = prepared;
+        saveMutation.mutate({
+          truckRegistration: draft.truck.trim(), originCity: draft.from.trim(), destinationCity: draft.to.trim(),
+          driver: draft.driver || '', driverPhone: draft.driverPhone || '', notes: draft.notes || '',
+          rdPartyId: draft.rdId || null, version: existingTrip.version,
+          idempotencyKey: createRequestKey,
+          ...(goods.length || expenses.length || bardanaItems.length ? { additions: { effectiveDate: additionDate, goods, expenses, bardanaItems } } : {}),
+        });
+      } else saveMutation.mutate(prepared);
     } catch (err) {
       setErrorMsg(err.message);
     }
   };
 
-  const displayTripId = isEdit ? tripId : nextId || 'TRP-NEW';
+  const displayTripId = isEdit ? (existingTrip.code || existingTrip.display_code || 'Trip') : nextId || 'TRP-NEW';
 
   return (
     <div className="space-y-4">
@@ -627,6 +678,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
         </div>
       )}
 
+      {isEdit && (
+        <p className="text-[12px] text-[var(--erp-muted)]">
+          Add and edit new commodity, brokerage, expense and Bardana lines, then Save Trip Changes. Existing posted entries are read-only. Editing or deleting those entries requires a separate accounting correction workflow.
+        </p>
+      )}
+
       {/* STEP 1: Supplier & Commodity */}
       {stepIndex === 0 && (
         <SectionPanel
@@ -635,6 +692,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
           actions={
             <Button
               variant="primary"
+              disabled={isEdit && existingTrip.status === 'Closed'}
               size="sm"
               onClick={() =>
                 setDraft((prev) => ({
@@ -658,10 +716,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
               const due = rawDue.lt(0) ? D(0) : rawDue;
 
               return (
-                <div
+                <fieldset
+                  disabled={isEdit && (Boolean(g.id) || existingTrip.status === 'Closed')}
                   key={g.localKey}
                   className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                 >
+                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-[13px] text-[var(--erp-ink)]">
                       Commodity Line #{idx + 1}
@@ -679,7 +739,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                           onClick={() =>
                             setDraft((prev) => ({
                               ...prev,
-                              goods: prev.goods.filter((_, i) => i !== idx),
+                              goods: prev.goods.filter((line, i) => i !== idx || (isEdit && line.id)),
                             }))
                           }
                         >
@@ -836,7 +896,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                       )}
                     </div>
                   </div>
-                </div>
+                </fieldset>
               );
             })}
           </div>
@@ -861,10 +921,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
               const bdue = rawBdue.lt(0) ? D(0) : rawBdue;
 
               return (
-                <div
+                <fieldset
+                  disabled={isEdit && (Boolean(g.id) || existingTrip.status === 'Closed')}
                   key={g.localKey}
                   className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                 >
+                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
                   <div className="flex items-center justify-between">
                     <strong className="text-[13px] text-[var(--erp-ink)]">
                       Line #{idx + 1}: {g.commodity || 'Commodity'} ({calc.weightKg} KG)
@@ -972,7 +1034,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                       )}
                     </div>
                   </div>
-                </div>
+                </fieldset>
               );
             })}
           </div>
@@ -1003,6 +1065,10 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                   }}
                 />
               </div>
+              {isEdit && <div>
+                <Label>New Entries Posting Date *</Label>
+                <Input type="date" value={additionDate} min={draft.date} max={todayKarachi()} onChange={e => setAdditionDate(e.target.value)} />
+              </div>}
               <div>
                 <Label>Truck Registration *</Label>
                 <Input
@@ -1035,17 +1101,29 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                   placeholder="Optional"
                 />
               </div>
+              <div>
+                <Label>Driver Phone</Label>
+                <Input
+                  value={draft.driverPhone || ''}
+                  inputMode="numeric"
+                  maxLength={11}
+                  onChange={(e) => setDraft((p) => ({ ...p, driverPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
+                  placeholder="03XXXXXXXXX"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <Label>RD (Destination Selling Party)</Label>
-                <PartySelectWithCreate
-                  role="Receiver"
-                  value={draft.rdId}
-                  onChange={(id) => setDraft((p) => ({ ...p, rdId: id }))}
-                  placeholder="Select RD (required before Saafi Bikri)..."
-                />
+                <fieldset disabled={isEdit && Boolean(existingTrip.sales?.length)} className="m-0 min-w-0 border-0 p-0">
+                  <PartySelectWithCreate
+                    role="Receiver"
+                    value={draft.rdId}
+                    onChange={(id) => setDraft((p) => ({ ...p, rdId: id }))}
+                    placeholder="Select RD (required before Saafi Bikri)..."
+                  />
+                </fieldset>
               </div>
               <div>
                 <Label>Trip Notes</Label>
@@ -1058,6 +1136,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
             </div>
 
             {/* Position cards matching V33 .trip23-choice */}
+            <fieldset disabled={isEdit} className="m-0 min-w-0 border-0 p-0 space-y-4">
             <div>
               <Label>Initial Truck Position *</Label>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
@@ -1151,6 +1230,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                 </div>
               </div>
             )}
+            </fieldset>
           </div>
         </SectionPanel>
       )}
@@ -1163,6 +1243,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
           actions={
             <Button
               variant="primary"
+              disabled={isEdit && existingTrip.status === 'Closed'}
               size="sm"
               onClick={() =>
                 setDraft((prev) => ({
@@ -1191,10 +1272,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                 const due = rawDue.lt(0) ? D(0) : rawDue;
 
                 return (
-                  <div
+                  <fieldset
+                    disabled={isEdit && (Boolean(ex.id) || existingTrip.status === 'Closed')}
                     key={ex.localKey}
                     className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                   >
+                    {isEdit && ex.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
                     <div className="flex items-center justify-between">
                       <strong className="text-[13px] text-[var(--erp-ink)]">
                         Expense #{idx + 1}
@@ -1205,7 +1288,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                         onClick={() =>
                           setDraft((prev) => ({
                             ...prev,
-                            expenses: prev.expenses.filter((_, i) => i !== idx),
+                            expenses: prev.expenses.filter((line, i) => i !== idx || (isEdit && line.id)),
                           }))
                         }
                       >
@@ -1217,19 +1300,14 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                       <div>
                         <Label>Expense Role / Type</Label>
                         <Select
-                          value={ex.role}
-                          onChange={(e) =>
-                            updateExpenseLine(idx, {
-                              role: e.target.value,
-                              type:
-                                EXPENSE_ROLE_OPTIONS.find((r) => r.role === e.target.value)
-                                  ?.label || e.target.value,
-                              partyId: '',
-                            })
-                          }
+                          value={EXPENSE_ROLE_OPTIONS.some((opt) => (opt.expenseType || opt.label) === ex.type) ? ex.type : (EXPENSE_ROLE_OPTIONS.find((opt) => opt.role === ex.role && opt.expenseType !== 'AllahoAkbar')?.label || ex.type)}
+                          onChange={(e) => {
+                            const opt = EXPENSE_ROLE_OPTIONS.find((r) => (r.expenseType || r.label) === e.target.value);
+                            if (opt) updateExpenseLine(idx, { role: opt.role, type: opt.expenseType || opt.label, partyId: '' });
+                          }}
                         >
                           {EXPENSE_ROLE_OPTIONS.map((opt) => (
-                            <option key={opt.role} value={opt.role}>
+                            <option key={opt.expenseType || opt.label} value={opt.expenseType || opt.label}>
                               {opt.label}
                             </option>
                           ))}
@@ -1331,7 +1409,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                         )}
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 );
               })}
             </div>
@@ -1342,11 +1420,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
       {/* STEP 5: Bardana Usage */}
       {stepIndex === 4 && (
         <SectionPanel
-          title="05 — Bardana Usage (Staged Until Save)"
-          subtitle="Allocate own Bardana from warehouse stock. Cancelling this wizard will not deduct inventory."
+          title={isEdit ? "05 — Bardana Usage" : "05 — Bardana Usage (Staged Until Save)"}
+          subtitle={isEdit ? "Review existing stock issues and add new Bardana entries." : "Allocate own Bardana from warehouse stock. Cancelling this wizard will not deduct inventory."}
           actions={
             <Button
               variant="primary"
+              disabled={isEdit && existingTrip.status === 'Closed'}
               size="sm"
               onClick={() =>
                 setDraft((prev) => ({
@@ -1374,10 +1453,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                 const back = Number(b.back || 0);
                 const pending = Math.max(0, sent - used - back);
                 return (
-                  <div
+                  <fieldset
+                    disabled={isEdit && (Boolean(b.id) || existingTrip.status === 'Closed')}
                     key={b.localKey}
                     className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
                   >
+                    {isEdit && b.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
                     <div className="md:col-span-2">
                       <Label>Bardana Item (Available)</Label>
                       <Select
@@ -1433,14 +1514,14 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
                         onClick={() =>
                           setDraft((prev) => ({
                             ...prev,
-                            bardanaItems: prev.bardanaItems.filter((_, i) => i !== idx),
+                            bardanaItems: prev.bardanaItems.filter((line, i) => i !== idx || (isEdit && line.id)),
                           }))
                         }
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
-                  </div>
+                  </fieldset>
                 );
               })}
             </div>
@@ -1452,7 +1533,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft }) 
       {stepIndex === 5 && (
         <SectionPanel
           title="06 — Trip Cost Summary"
-          subtitle="Review all staged costs, payments, and weights before registering the trip. Saafi Bikri is recorded separately after dispatch/arrival."
+          subtitle={isEdit ? "Review posted totals plus staged additions. New Bardana cost is estimated until posting." : "Review all staged costs, payments, and weights before registering the trip. Saafi Bikri is recorded separately after dispatch/arrival."}
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-[8px] border border-[var(--erp-border)] overflow-hidden">

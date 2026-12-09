@@ -8,7 +8,7 @@ import { listExpenses, recordExpense, reverseExpense } from '../services/expense
 
 const recordSchema = z.object({
     categoryId: z.string().uuid(),
-    payee: z.string().trim().min(1).max(120),
+    payee: z.string().trim().max(120).optional().default(''),
     amount: z.union([z.string(), z.number()]),
     cashBankAccountId: z.string().uuid(),
     effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
