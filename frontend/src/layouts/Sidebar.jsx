@@ -87,10 +87,10 @@ export function Sidebar() {
           </span>
           <div className={cn('min-w-0', sidebarCollapsed && 'md:hidden')}>
             <div className="text-[14px] font-semibold tracking-tight text-[var(--erp-ink)] leading-tight truncate">
-              {profile?.name || 'Mandi Dispatch'}
+              {profile?.name || ''}
             </div>
             <div className="text-[10px] text-[var(--erp-muted)] leading-tight mt-0.5 truncate">
-              {profile?.phone || 'Enterprise workspace'}
+              {profile?.phone || ''}
             </div>
           </div>
         </div>
