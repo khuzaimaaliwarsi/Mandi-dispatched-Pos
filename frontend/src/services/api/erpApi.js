@@ -230,10 +230,20 @@ export const erpApi = {
       apiRequest(`/api/v1/trips/${tripId}/saafi-bikri`, { method: 'POST', body: { ...payload, netAmount: payload.netAmount ?? payload.amount } }).then(
         (r) => r.sale
       ),
-    void: (tripId, payload) =>
-      apiRequest(`/api/v1/trips/${tripId}/saafi-void`, { method: 'POST', body: payload }).then(
+    void: (tripIdOrPayload, maybePayload) => {
+      const id =
+        typeof tripIdOrPayload === 'object' && tripIdOrPayload !== null
+          ? tripIdOrPayload.tripId || tripIdOrPayload.id
+          : tripIdOrPayload;
+      const raw =
+        typeof tripIdOrPayload === 'object' && tripIdOrPayload !== null
+          ? tripIdOrPayload
+          : maybePayload || {};
+      const body = { ...raw, effectiveDate: raw.effectiveDate || raw.date };
+      return apiRequest(`/api/v1/trips/${id}/saafi-void`, { method: 'POST', body }).then(
         (r) => r.void
-      ),
+      );
+    },
     attachBill: (tripId, payload) =>
       apiRequest(`/api/v1/attachments/trip/${tripId}`, { method: 'POST', body: { fileName: payload.name, mimeType: payload.type, base64Data: payload.data } }).then(
         (r) => r.attachment
