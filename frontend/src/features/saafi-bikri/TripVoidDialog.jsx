@@ -39,7 +39,7 @@ function TripVoidDialogInner({ trip, onClose }) {
   const totalSale = Number(trip.netSaafiBikri || trip.grossSaafiBikri || 0);
   const totalReceived = Number(trip.netRDReceived || 0);
   const totalDue = Math.max(0, totalSale - totalReceived);
-  const activeAccount = cashBankAccount || liquidityAccounts[0]?.label || '';
+  const activeAccount = cashBankAccount || liquidityAccounts[0]?.id || '';
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -103,8 +103,8 @@ function TripVoidDialogInner({ trip, onClose }) {
             >
               <option value="">Select account...</option>
               {liquidityAccounts.map((acc) => (
-                <option key={acc.id} value={acc.label}>
-                  {acc.label}
+                <option key={acc.id} value={acc.id}>
+                  {acc.name || acc.label}
                 </option>
               ))}
             </Select>
