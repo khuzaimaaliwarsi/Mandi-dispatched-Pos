@@ -39,6 +39,7 @@ function ReconcileIssueDialog({ issue, open, onOpenChange }) {
     setErrorMsg('');
     mutation.mutate({
       issueId: issue.id,
+      effectiveDate: date,
       date,
       usedQty,
       returnQty,
