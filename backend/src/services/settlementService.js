@@ -299,6 +299,11 @@ export async function reverseSettlement(client, { voucherId, effectiveDate, reas
     for (let i = 0; i < allocs.rows.length; i += 1) {
         const a = allocs.rows[i];
         await client.query(`SELECT pg_advisory_xact_lock(hashtext('obligation:' || $1))`, [a.obligation_id]);
+        // A sale refund already consumed this receipt. Reversing it would pay twice
+        // and reopen an obligation belonging to a voided sale.
+        const refunded = await client.query(`SELECT 1 FROM public.voucher_allocations
+            WHERE refunded_receipt_allocation_id=$1 LIMIT 1`, [a.id]);
+        if (refunded.rows.length) throw new ConflictError('RECEIPT_ALREADY_REFUNDED', 'Cannot reverse a receipt already refunded by a sale void');
         const dueRes = await client.query(
             `SELECT (
                 o.original_amount

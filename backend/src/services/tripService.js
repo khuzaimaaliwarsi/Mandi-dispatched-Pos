@@ -6,6 +6,8 @@ import { postJournalEntry, resolveSystemAccounts } from './accountingService.js'
 import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
 import { enrichTripRead } from './tripReadModel.js';
+import { getCashBankBalance } from './financeService.js';
+import { isValidIsoDate, todayKarachi } from '../utils/dates.js';
 
 export async function listTrips(dbPool, { status = '', search = '' } = {}) {
     const params = [];
@@ -636,15 +638,87 @@ export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, ca
     const dup = await client.query('SELECT document_id FROM public.sale_voids WHERE trip_id = $1 LIMIT 1', [tripId]);
     if (dup.rows.length > 0) throw new ConflictError('ALREADY_VOIDED', 'Trip Saafi Bikri already voided');
 
-    const salesRes = await client.query('SELECT COALESCE(SUM(net_amount), 0)::numeric(18,2) AS total FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
-    const originalNet = D(salesRes.rows[0].total);
-    const dueRes = await client.query(
-        `SELECT COALESCE(SUM(o.original_amount - COALESCE((SELECT SUM(CASE WHEN va.allocation_kind='SETTLEMENT' THEN va.amount WHEN va.allocation_kind='REVERSAL' THEN -va.amount ELSE 0 END) FROM public.voucher_allocations va WHERE va.obligation_id = o.id), 0) - COALESCE((SELECT SUM(CASE WHEN oc.reversal_of_credit_id IS NULL THEN oc.amount ELSE -oc.amount END) FROM public.obligation_credits oc WHERE oc.obligation_id = o.id), 0)), 0)::numeric(18,2) AS due
-         FROM public.obligations o WHERE o.trip_id = $1 AND o.obligation_kind = 'SAAFI_BIKRI'`,
-        [tripId]
-    );
-    const cancelledDue = D(dueRes.rows[0].due);
-    const actualRefund = sub(originalNet, cancelledDue);
+    if (!isValidIsoDate(effectiveDate) || effectiveDate > todayKarachi()) {
+        throw new ValidationError('Select a valid void effective date');
+    }
+    const close = await client.query(`SELECT effective_date::text AS date FROM public.posting_events
+        WHERE document_id=$1 AND event_kind='TRIP_CLOSE'`, [tripId]);
+    if (close.rows.length !== 1 || effectiveDate < close.rows[0].date) {
+        throw new ValidationError('Void date cannot precede trip closure');
+    }
+
+    // Match POS void and settlement lock order: cash account, then sorted obligations.
+    let refundAccount = null;
+    if (cashBankAccountId) {
+        const cb = await client.query('SELECT id, chart_account_id, active FROM public.cash_bank_accounts WHERE id=$1 FOR UPDATE', [cashBankAccountId]);
+        refundAccount = cb.rows[0];
+        if (!refundAccount || !refundAccount.active) throw new ValidationError('Select an active refund cash/bank account');
+    }
+    const saleKeys = await client.query(`SELECT s.document_id AS sale_id, s.net_amount, s.rd_party_id, o.id AS obligation_id
+        FROM public.rd_sale_updates s LEFT JOIN public.obligations o
+          ON o.source_document_id=s.document_id AND o.trip_id=s.trip_id AND o.obligation_kind='SAAFI_BIKRI' AND o.direction='AR'
+        WHERE s.trip_id=$1 ORDER BY s.sale_number`, [tripId]);
+    if (!saleKeys.rows.length || saleKeys.rows.some(s => !s.obligation_id || s.rd_party_id !== tRes.rows[0].rd_party_id)) {
+        throw new ConflictError('VOID_OBLIGATION_MISSING', 'Trip sale obligations need reconciliation');
+    }
+    const ids = saleKeys.rows.map(s => s.obligation_id).sort();
+    for (const id of ids) {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext('obligation:' || $1))`, [id]);
+    }
+    // Re-read after locking. Existing receipt allocations are immutable; SALE_REFUND
+    // links them without reopening AR. Only the unpaid portion is cancelled by credits.
+    const obRes = await client.query(`SELECT o.id, o.party_id, o.original_amount, e.effective_date::text AS date,
+        COALESCE((SELECT SUM(CASE WHEN a.allocation_kind='SETTLEMENT' THEN a.amount WHEN a.allocation_kind='REVERSAL' THEN -a.amount ELSE 0 END)
+            FROM public.voucher_allocations a WHERE a.obligation_id=o.id),0)::numeric(18,2) AS settled,
+        COALESCE((SELECT SUM(CASE WHEN c.reversal_of_credit_id IS NULL THEN c.amount ELSE -c.amount END)
+            FROM public.obligation_credits c WHERE c.obligation_id=o.id),0)::numeric(18,2) AS credits
+        FROM public.obligations o JOIN public.posting_events e ON e.id=o.origin_event_id
+        WHERE o.id=ANY($1::uuid[]) ORDER BY o.id`, [ids]);
+    const saleByOb = new Map(saleKeys.rows.map(s => [s.obligation_id, s]));
+    if (obRes.rows.length !== ids.length) throw new ConflictError('VOID_OBLIGATION_MISSING', 'Trip sale obligations need reconciliation');
+    const originalNet = saleKeys.rows.reduce((sum, s) => add(sum, s.net_amount), D(0));
+    if (originalNet.lte(0)) throw new ValidationError('Trip has no positive Saafi Bikri to void');
+    let cancelledDue = D(0);
+    let actualRefund = D(0);
+    const dueByOb = new Map();
+    for (const ob of obRes.rows) {
+        const due = sub(sub(ob.original_amount, ob.settled), ob.credits);
+        if (!D(ob.original_amount).eq(saleByOb.get(ob.id).net_amount) || ob.party_id !== tRes.rows[0].rd_party_id ||
+            !D(ob.credits).eq(0) || D(ob.settled).lt(0) || due.lt(0)) {
+            throw new ConflictError('VOID_BALANCE_INVALID', 'Trip sale balance needs reconciliation');
+        }
+        if (ob.date > effectiveDate) throw new ValidationError('Void date cannot precede a sale date');
+        dueByOb.set(ob.id, due);
+        cancelledDue = add(cancelledDue, due);
+        actualRefund = add(actualRefund, ob.settled);
+    }
+    const laterSettlement = await client.query(`SELECT 1 FROM public.voucher_allocations a
+        JOIN public.posting_events e ON e.document_id=a.voucher_id
+        WHERE a.obligation_id=ANY($1::uuid[]) AND a.allocation_kind IN ('SETTLEMENT','REVERSAL')
+          AND e.effective_date>$2::date LIMIT 1`, [ids, effectiveDate]);
+    if (laterSettlement.rows.length) throw new ValidationError('Void date cannot precede a receipt or reversal date');
+    const receipts = await client.query(`SELECT a.id, a.obligation_id, a.amount, e.effective_date::text AS date
+        FROM public.voucher_allocations a
+        JOIN public.vouchers v ON v.document_id=a.voucher_id AND v.kind='RECEIPT'
+        JOIN public.posting_events e ON e.document_id=v.document_id AND e.event_kind='VOUCHER_RECEIPT'
+        WHERE a.obligation_id=ANY($1::uuid[]) AND a.allocation_kind='SETTLEMENT'
+          AND NOT EXISTS (SELECT 1 FROM public.voucher_allocations r WHERE r.reversal_of_allocation_id=a.id)
+          AND NOT EXISTS (SELECT 1 FROM public.voucher_allocations r WHERE r.refunded_receipt_allocation_id=a.id)
+        ORDER BY e.posting_seq,a.allocation_number,a.id`, [ids]);
+    const refundedByOb = new Map();
+    for (const r of receipts.rows) {
+        refundedByOb.set(r.obligation_id, add(refundedByOb.get(r.obligation_id) || 0, r.amount));
+    }
+    if (obRes.rows.some(ob => !D(refundedByOb.get(ob.id) || 0).eq(ob.settled)) ||
+        !add(actualRefund, cancelledDue).eq(originalNet)) {
+        throw new ConflictError('VOID_RECEIPT_MISMATCH', 'Receipt allocations do not reconcile to refund amount');
+    }
+    if (actualRefund.gt(0)) {
+        if (!refundAccount) throw new ValidationError('Refund cash/bank account is required');
+        if (D(await getCashBankBalance(client, refundAccount.chart_account_id, effectiveDate)).lt(actualRefund)) {
+            throw new ValidationError('Insufficient refund account balance');
+        }
+    }
 
     const displayCode = await nextDocumentCode(client, 'VOID');
     const doc = await createBusinessDocument(client, { kind: 'SAAFI_BIKRI_VOID', displayCode, createdBy: actorUserId });
@@ -661,6 +735,20 @@ export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, ca
              VALUES ($1, 'REFUND', 'OUT', $2, $3, $4, $5, $6)`,
             [vDoc.id, tRes.rows[0].rd_party_id, cashBankAccountId, toFixed2(actualRefund), tripId, reason]
         );
+        // Migration 011 requires sum(allocation.amount) == voucher.amount at commit.
+        for (const [index, receipt] of receipts.rows.entries()) {
+            await client.query(`INSERT INTO public.voucher_allocations
+                (voucher_id, obligation_id, allocation_number, allocation_kind, amount, due_before, due_after, refunded_receipt_allocation_id)
+                VALUES ($1,$2,$3,'SALE_REFUND',$4,$5,$5,$6)`,
+                [vDoc.id, receipt.obligation_id, index + 1, receipt.amount, toFixed2(dueByOb.get(receipt.obligation_id)), receipt.id]);
+        }
+    }
+    for (const ob of obRes.rows) {
+        const due = dueByOb.get(ob.id);
+        if (due.gt(0)) {
+            await client.query('INSERT INTO public.obligation_credits (obligation_id, credit_event_id, amount, reason) VALUES ($1,$2,$3,$4)',
+                [ob.id, evt.id, toFixed2(due), `Saafi Bikri void credit cancellation: ${reason}`]);
+        }
     }
 
     await client.query(
@@ -671,10 +759,12 @@ export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, ca
 
     const sys = await resolveSystemAccounts(client, ['TRREV', 'AR']);
     const lines = [{ chartAccountId: sys.get('TRREV').id, debit: toFixed2(originalNet), credit: '0.00', tripId, description: `Void Saafi Bikri ${displayCode}` }];
-    if (cancelledDue.gt(0)) lines.push({ chartAccountId: sys.get('AR').id, debit: '0.00', credit: toFixed2(cancelledDue), partyId: tRes.rows[0].rd_party_id, tripId, description: `Cancel RD AR ${displayCode}` });
+    for (const ob of obRes.rows) {
+        const due = dueByOb.get(ob.id);
+        if (due.gt(0)) lines.push({ chartAccountId: sys.get('AR').id, debit: '0.00', credit: toFixed2(due), partyId: ob.party_id, obligationId: ob.id, tripId, description: `Cancel RD AR ${displayCode}` });
+    }
     if (actualRefund.gt(0)) {
-        const cb = await client.query('SELECT chart_account_id FROM public.cash_bank_accounts WHERE id = $1', [cashBankAccountId]);
-        lines.push({ chartAccountId: cb.rows[0].chart_account_id, debit: '0.00', credit: toFixed2(actualRefund), description: `Refund RD ${displayCode}` });
+        lines.push({ chartAccountId: refundAccount.chart_account_id, debit: '0.00', credit: toFixed2(actualRefund), description: `Refund RD ${displayCode}` });
     }
     await postJournalEntry(client, { postingEventId: evt.id, entryKind: 'SAAFI_BIKRI_VOID', lines });
     await recordAuditEvent(client, { actorUserId, action: 'VOID_SAAFI_BIKRI', targetDocumentId: doc.id, targetEntity: 'sale_voids', targetId: doc.id, requestId });
