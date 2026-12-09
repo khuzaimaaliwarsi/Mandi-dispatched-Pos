@@ -19,7 +19,14 @@ export async function enrichTripRead(db, id, trip) {
         db.query(`SELECT i.document_id,i.item_id,i.issued_qty,b.name,COALESCE(SUM(r.used_qty),0) AS used,COALESCE(SUM(r.returned_qty),0) AS back,COALESCE(SUM(r.used_cost),0) AS used_cost
             FROM public.trip_stock_issues i JOIN public.bardana_items b ON b.id=i.item_id LEFT JOIN public.trip_stock_reconciliations r ON r.issue_id=i.document_id
             WHERE i.trip_id=$1 GROUP BY i.document_id,b.name`,[id]),
-        db.query('SELECT * FROM public.sale_voids WHERE trip_id=$1',[id]),
+        db.query(
+            `SELECT sv.*, d.display_code, e.effective_date
+             FROM public.sale_voids sv
+             JOIN public.business_documents d ON d.id = sv.document_id
+             JOIN public.posting_events e ON e.document_id = sv.document_id
+             WHERE sv.trip_id=$1`,
+            [id]
+        ),
         db.query(`SELECT s.document_id,e.effective_date FROM public.rd_sale_updates s JOIN public.posting_events e ON e.document_id=s.document_id WHERE s.trip_id=$1`,[id]),
     ]);
     const paid = (doc) => payments.rows.filter(p => p.source_document_id===doc && ['SETTLEMENT','REVERSAL'].includes(p.allocation_kind)).map(p => ({...p, amount: toFixed2(p.allocation_kind==='REVERSAL' ? D(p.amount).negated() : p.amount), date: date(p.effective_date)}));
@@ -42,7 +49,18 @@ export async function enrichTripRead(db, id, trip) {
     const tripPayable=sub(sub(externalCost,externalPaid),apCredits);
     const tripReceivable=voidRow?D(0):sub(sub(grossSaafiBikri,grossRDReceived),arCredits);
     const values={goodsCost,brokerageCost,otherExpenses,externalCost,internalBardanaCost,tripCost,externalPaid,tripPayable,grossSaafiBikri,netSaafiBikri,netRDReceived,tripReceivable,tripResult:sub(netSaafiBikri,tripCost)};
-    const totals={...Object.fromEntries(Object.entries(values).map(([k,v])=>[k,toFixed2(v)])),hasSales:sales.length>0,resultLabel:voidRow?'Sale voided':trip.status==='Closed'?'Final':sales.length?'Provisional':'Sale pending',tripVoid:voidRow||null};
+    const tripVoid = voidRow ? {
+        ...voidRow,
+        id: voidRow.document_id,
+        displayRef: voidRow.display_code,
+        displayCode: voidRow.display_code,
+        effectiveDate: date(voidRow.effective_date),
+        date: date(voidRow.effective_date),
+        originalNet: toFixed2(voidRow.original_net),
+        actualRefund: toFixed2(voidRow.actual_refund),
+        cancelledDue: toFixed2(voidRow.cancelled_due)
+    } : null;
+    const totals={...Object.fromEntries(Object.entries(values).map(([k,v])=>[k,toFixed2(v)])),hasSales:sales.length>0,resultLabel:voidRow?'Sale voided':trip.status==='Closed'?'Final':sales.length?'Provisional':'Sale pending',tripVoid};
     const dispatch=trip.events.find(x=>x.event_type==='DISPATCH'), arrival=trip.events.find(x=>x.event_type==='ARRIVE'), store=holding.rows[0];
     return {...trip,id,driverPhone:trip.driver_phone||'',code:trip.display_code,date:date(trip.registered_date),truck:trip.truck_registration,from:trip.origin_city,to:trip.destination_city,rd:rd.rows[0]||null,storeName:store?.store_name,storeOwner:store?.owner_name,storeLocation:store?.location,storePhone:store?.phone,dispatchDate:date(dispatch?.actual_date),dispatchAt:dispatch?.actual_at instanceof Date?dispatch.actual_at.toISOString():dispatch?.actual_at,arrivalDate:date(arrival?.actual_date),goods,expenses,sales,issues,totals};
 }
