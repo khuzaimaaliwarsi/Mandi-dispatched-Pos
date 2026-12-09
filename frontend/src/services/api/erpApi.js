@@ -243,6 +243,8 @@ export const erpApi = {
         ...raw,
         effectiveDate: raw.effectiveDate || raw.date,
         reason: raw.reason || raw.narration || raw.details,
+        cashBankAccountId:
+          raw.cashBankAccountId || raw.refundAccountId || raw.refundAccount || raw.accountId,
       };
       return apiRequest(`/api/v1/trips/${id}/saafi-void`, { method: 'POST', body }).then(
         (r) => r.void
