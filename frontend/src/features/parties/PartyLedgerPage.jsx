@@ -30,9 +30,16 @@ export function PartyLedgerPage() {
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [settlementConfig, setSettlementConfig] = useState(null);
 
+  const isDateRangeValid =
+    (!dateRange.from || /^(19|20)\d{2}-\d{2}-\d{2}$/.test(dateRange.from)) &&
+    (!dateRange.to || /^(19|20)\d{2}-\d{2}-\d{2}$/.test(dateRange.to)) &&
+    (!dateRange.from || !dateRange.to || dateRange.from <= dateRange.to);
+
   const { data: statement, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['parties', 'statement', partyId, dateRange.from, dateRange.to],
     queryFn: () => erpService.parties.getStatement(partyId, dateRange),
+    enabled: Boolean(partyId) && isDateRangeValid,
+    placeholderData: (prev) => prev,
   });
 
   const printSpec = useMemo(() => {
