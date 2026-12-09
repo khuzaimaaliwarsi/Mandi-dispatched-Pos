@@ -239,7 +239,11 @@ export const erpApi = {
         typeof tripIdOrPayload === 'object' && tripIdOrPayload !== null
           ? tripIdOrPayload
           : maybePayload || {};
-      const body = { ...raw, effectiveDate: raw.effectiveDate || raw.date };
+      const body = {
+        ...raw,
+        effectiveDate: raw.effectiveDate || raw.date,
+        reason: raw.reason || raw.narration || raw.details,
+      };
       return apiRequest(`/api/v1/trips/${id}/saafi-void`, { method: 'POST', body }).then(
         (r) => r.void
       );
