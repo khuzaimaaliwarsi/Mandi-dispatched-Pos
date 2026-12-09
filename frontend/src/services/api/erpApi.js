@@ -295,16 +295,34 @@ export const erpApi = {
           quantity: payload.quantity ?? payload.qty,
         },
       }).then((r) => r.issue),
-    reconcileIssue: (issueId, payload) =>
-      apiRequest(`/api/v1/inventory/issues/${issueId}/reconcile`, {
+    reconcileIssue: (issueIdOrPayload, maybePayload) => {
+      const id =
+        typeof issueIdOrPayload === 'object' && issueIdOrPayload !== null
+          ? issueIdOrPayload.issueId || issueIdOrPayload.id
+          : issueIdOrPayload;
+      const body =
+        typeof issueIdOrPayload === 'object' && issueIdOrPayload !== null
+          ? issueIdOrPayload
+          : maybePayload;
+      return apiRequest(`/api/v1/inventory/issues/${id}/reconcile`, {
         method: 'POST',
-        body: payload,
-      }).then((r) => r.reconciliation),
-    reconcileTripIssue: (issueId, payload) =>
-      apiRequest(`/api/v1/inventory/issues/${issueId}/reconcile`, {
+        body,
+      }).then((r) => r.reconciliation);
+    },
+    reconcileTripIssue: (issueIdOrPayload, maybePayload) => {
+      const id =
+        typeof issueIdOrPayload === 'object' && issueIdOrPayload !== null
+          ? issueIdOrPayload.issueId || issueIdOrPayload.id
+          : issueIdOrPayload;
+      const body =
+        typeof issueIdOrPayload === 'object' && issueIdOrPayload !== null
+          ? issueIdOrPayload
+          : maybePayload;
+      return apiRequest(`/api/v1/inventory/issues/${id}/reconcile`, {
         method: 'POST',
-        body: payload,
-      }).then((r) => r.reconciliation),
+        body,
+      }).then((r) => r.reconciliation);
+    },
     adjust: (payload) =>
       apiRequest('/api/v1/inventory/adjustments', { method: 'POST', body: payload }).then(
         (r) => r.adjustment
