@@ -23,6 +23,8 @@ const profileSchema = z.object({
     phone: z.string().max(40).optional(),
     email: z.string().max(120).optional(),
     logoAttachmentId: z.string().uuid().nullable().optional(),
+    // Existing settings UI sends a data URL; empty string explicitly removes the logo.
+    logo: z.string().max(699100).optional(),
     cutoverDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
 });
 

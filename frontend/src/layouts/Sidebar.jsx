@@ -79,11 +79,11 @@ export function Sidebar() {
               <img
                 src={profile.logo}
                 alt={profile.name || 'Company logo'}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-contain bg-white"
               />
-            ) : (
+            ) : profile ? (
               <ErpIcon name="fi-rr-truck-side" className="text-[18px]" />
-            )}
+            ) : null}
           </span>
           <div className={cn('min-w-0', sidebarCollapsed && 'md:hidden')}>
             <div className="text-[14px] font-semibold tracking-tight text-[var(--erp-ink)] leading-tight truncate">

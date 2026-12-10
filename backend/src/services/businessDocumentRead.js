@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { getCompanyProfile } from './settingsService.js';
 const money = v => v == null ? '—' : String(v).replace(/^-?\d+/,n=>n.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 const amt = v => `Rs. ${money(v)}`;
 const pair = (label,value) => ({label,value:String(value ?? '—')});
@@ -21,7 +22,8 @@ export async function readBusinessDocument(db, ref, { readInvoice } = {}) {
   if(!h) throw new NotFoundError('Business document not found');
   const id=[h.id];
   if(h.kind==='BARDANA_PURCHASE') return {kind:'bardana-purchase',id:h.id}; // use existing purchase read model
-  const profile=await one('SELECT name,address,phone,email FROM public.company_profile WHERE singleton_id=1',[]);
+  const company=await getCompanyProfile(db);
+  const profile=company ? {name:company.name,address:company.address,phone:company.phone,email:company.email,logo:company.logo} : null;
   const doc={kind:'business-record',id:h.id,ref:h.display_code,date:h.date,actor:h.actor,profile:profile||{},title:title(h.kind),metadata:[],items:[],details:[],payments:[],summary:[],generatedAt:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};
   if(h.external_reference) doc.metadata.push(pair('External reference',h.external_reference));
   if(h.kind==='POS_SALE') {

@@ -1,22 +1,59 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { recordAuditEvent } from './documentService.js';
+import { getAttachment, uploadAttachment, validateAttachmentSignature } from './attachmentService.js';
+
+const LOGO_MAX_BYTES = 512 * 1024;
+const LOGO_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export async function getCompanyProfile(dbPool) {
     const res = await dbPool.query(
-        `SELECT singleton_id, name, address, phone, email, logo_attachment_id, timezone, currency, cutover_date, updated_at
-         FROM public.company_profile WHERE singleton_id = 1`
+        `SELECT p.singleton_id, p.name, p.address, p.phone, p.email, p.logo_attachment_id,
+                p.timezone, p.currency, p.cutover_date, p.updated_at,
+                CASE WHEN a.mime_type IN ('image/png', 'image/jpeg', 'image/webp')
+                          AND a.byte_size <= ${LOGO_MAX_BYTES}
+                     THEN 'data:' || a.mime_type || ';base64,' || replace(encode(a.content, 'base64'), chr(10), '')
+                     ELSE '' END AS logo
+         FROM public.company_profile p
+         LEFT JOIN public.attachments a ON a.id = p.logo_attachment_id
+         WHERE p.singleton_id = 1`,
+        []
     );
     return res.rows[0] || null;
 }
 
-export async function updateCompanyProfile(client, { name, address = '', phone = '', email = '', logoAttachmentId = null, cutoverDate = null, actorUserId, requestId }) {
-    const res = await client.query(
+export async function updateCompanyProfile(client, { name, address = '', phone = '', email = '', logo, logoAttachmentId, cutoverDate, actorUserId, requestId }) {
+    if (logo !== undefined) {
+        if (logoAttachmentId !== undefined) throw new ValidationError('Provide either logo or logoAttachmentId, not both');
+        if (logo === '') {
+            logoAttachmentId = null;
+        } else {
+            const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(logo);
+            if (!match || match[2].length % 4 !== 0 || Buffer.from(match[2], 'base64').toString('base64') !== match[2]) {
+                throw new ValidationError('Logo must be a valid PNG, JPG, or WebP image');
+            }
+            const attachment = await uploadAttachment(client, {
+                fileName: `company-logo.${match[1].split('/')[1]}`,
+                mimeType: match[1], base64Data: match[2], uploadedBy: actorUserId,
+                maxBytes: LOGO_MAX_BYTES
+            });
+            logoAttachmentId = attachment.id;
+        }
+    } else if (logoAttachmentId != null) {
+        const attachment = await getAttachment(client, logoAttachmentId);
+        if (!LOGO_MIMES.has(attachment.mime_type) || attachment.byte_size > LOGO_MAX_BYTES) {
+            throw new ValidationError('Logo must be a PNG, JPG, or WebP image up to 512 KiB');
+        }
+        validateAttachmentSignature(attachment.mime_type, attachment.content);
+    }
+    await client.query(
         `UPDATE public.company_profile
-         SET name = $1, address = $2, phone = $3, email = $4, logo_attachment_id = $5, cutover_date = $6
-         WHERE singleton_id = 1
-         RETURNING singleton_id, name, address, phone, email, logo_attachment_id, timezone, currency, cutover_date, updated_at`,
-        [name, address, phone, email, logoAttachmentId, cutoverDate]
+         SET name = $1, address = $2, phone = $3, email = $4,
+             logo_attachment_id = CASE WHEN $7::boolean THEN $5::uuid ELSE logo_attachment_id END,
+             cutover_date = CASE WHEN $8::boolean THEN $6::date ELSE cutover_date END
+         WHERE singleton_id = 1`,
+        [name, address, phone, email, logoAttachmentId ?? null, cutoverDate ?? null,
+            logoAttachmentId !== undefined, cutoverDate !== undefined]
     );
     await recordAuditEvent(client, {
         actorUserId,
@@ -25,7 +62,7 @@ export async function updateCompanyProfile(client, { name, address = '', phone =
         requestId,
         safeChangeSummary: { name }
     });
-    return res.rows[0];
+    return getCompanyProfile(client);
 }
 
 export async function listUnits(dbPool, { commodityOnly = false, activeOnly = false } = {}) {

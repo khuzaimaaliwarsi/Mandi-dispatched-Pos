@@ -23,12 +23,15 @@ function CompanyProfileSection({ profile }) {
   const [email, setEmail] = useState(profile?.email || '');
   const [address, setAddress] = useState(profile?.address || '');
   const [logo, setLogo] = useState(profile?.logo || '');
+  const [logoReading, setLogoReading] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const mutation = useMutation({
     mutationFn: (payload) => erpService.settings.updateProfile(payload),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['settings', 'profile'], saved);
+      setLogo(saved?.logo || '');
       queryClient.invalidateQueries({ queryKey: ['settings', 'profile'] });
       setErrorMsg('');
       setMessage('Company profile saved.');
@@ -42,6 +45,8 @@ function CompanyProfileSection({ profile }) {
   const handleLogoUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+    setMessage('');
     setErrorMsg('');
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setErrorMsg('Logo must be a PNG, JPG, or WebP image.');
@@ -52,7 +57,10 @@ function CompanyProfileSection({ profile }) {
       return;
     }
     const reader = new FileReader();
+    setLogoReading(true);
     reader.onload = () => setLogo(String(reader.result || ''));
+    reader.onerror = () => setErrorMsg('Unable to read logo image. Please select it again.');
+    reader.onloadend = () => setLogoReading(false);
     reader.readAsDataURL(file);
   };
 
@@ -60,7 +68,8 @@ function CompanyProfileSection({ profile }) {
     e.preventDefault();
     setMessage('');
     setErrorMsg('');
-    mutation.mutate({ name, phone, email, address, logo });
+    if (logoReading || mutation.isPending) return;
+    mutation.mutate({ name, phone, email, address, ...(logo !== (profile?.logo || '') ? { logo } : {}) });
   };
 
   return (
@@ -114,7 +123,7 @@ function CompanyProfileSection({ profile }) {
               <img
                 src={logo}
                 alt="Company logo preview"
-                className="h-12 w-12 rounded-[8px] border border-[var(--erp-border)] object-cover"
+                className="h-12 w-12 rounded-[8px] border border-[var(--erp-border)] object-contain bg-white"
               />
             ) : (
               <div className="h-12 w-12 rounded-[8px] border border-dashed border-[var(--erp-border)] grid place-items-center text-[11px] text-[var(--erp-muted)]">
@@ -128,13 +137,14 @@ function CompanyProfileSection({ profile }) {
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 onChange={handleLogoUpload}
+                disabled={logoReading || mutation.isPending}
                 className="block text-[12px] text-[var(--erp-muted)] mt-1"
               />
             </div>
           </div>
 
           {logo && (
-            <Button type="button" size="sm" onClick={() => setLogo('')}>
+            <Button type="button" size="sm" disabled={logoReading || mutation.isPending} onClick={() => { setLogo(''); setMessage(''); }}>
               Remove Logo
             </Button>
           )}
@@ -144,7 +154,7 @@ function CompanyProfileSection({ profile }) {
         {message && <p className="text-[12px] text-[var(--erp-success)] font-medium">{message}</p>}
 
         <div className="flex justify-end">
-          <Button type="submit" variant="primary" disabled={mutation.isPending}>
+          <Button type="submit" variant="primary" disabled={mutation.isPending || logoReading}>
             {mutation.isPending ? 'Saving...' : 'Save Company Profile'}
           </Button>
         </div>
