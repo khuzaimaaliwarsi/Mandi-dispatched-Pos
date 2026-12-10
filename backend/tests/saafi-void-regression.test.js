@@ -8,7 +8,7 @@ import { createParty } from '../src/services/partyService.js';
 import { createCashBankAccount, getCashBankBalance } from '../src/services/financeService.js';
 import { loadLedgerRows, summarizeParty, assertJournalReconciliation } from '../src/services/partyLedgerReadModel.js';
 import { getPeriodTrialBalance } from '../src/services/financeReadReports.js';
-import { readOperatingPL, readBalanceSheet, readRefunds } from '../src/services/readModels.js';
+import { readOperatingPL, readBalanceSheet, readRefunds, readDashboard } from '../src/services/readModels.js';
 import { todayKarachi } from '../src/utils/dates.js';
 import { getTripPaymentHistory } from '../src/services/tripPaymentHistory.js';
 
@@ -68,6 +68,9 @@ test('Saafi void: full, partial and unpaid; receipt links, AR credits, journals 
             const beforeCash = await getCashBankBalance(client,bank.chart_account_id,date);
             const beforeBS = await readBalanceSheet(client,{asOfDate:date});
             const beforeDue = 120000-payment;
+            const beforeDashboard=(await readDashboard(client,{asOfDate:date})).metrics;
+            const priorDate=new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+            const priorCollection=(await readDashboard(client,{asOfDate:priorDate})).metrics.collectionProgress;
             if (payment) {
                 await assert.rejects(() => voidSaafiBikri(client,{...context,tripId:trip.id,effectiveDate:date,reason:'Insufficient cash test',cashBankAccountId:empty.id}),/Insufficient refund account balance/);
                 assert.equal((await client.query('SELECT 1 FROM public.sale_voids WHERE trip_id=$1',[trip.id])).rowCount,0);
@@ -100,6 +103,16 @@ test('Saafi void: full, partial and unpaid; receipt links, AR credits, journals 
             assert.equal(summary.totalBilled,'0.00');
             await assertJournalReconciliation(client,[rd.id],ledger,date);
             assert.equal((await listOpenObligations(client,{partyId:rd.id,direction:'AR'})).length,0);
+            const afterDashboard=(await readDashboard(client,{asOfDate:date})).metrics;
+            const beforeCollection=beforeDashboard.collectionProgress;
+            const afterCollection=afterDashboard.collectionProgress;
+            assert.equal(cents(beforeCollection.settled)-cents(afterCollection.settled),payment*100);
+            assert.equal(cents(beforeCollection.remaining)-cents(afterCollection.remaining),beforeDue*100);
+            const denominator=cents(afterCollection.settled)+cents(afterCollection.remaining);
+            assert.equal(afterCollection.percent,denominator>0?Number((cents(afterCollection.settled)*100/denominator).toFixed(2)):0);
+            assert.deepEqual(afterDashboard.paymentProgress,beforeDashboard.paymentProgress);
+            assert.deepEqual((await readDashboard(client,{asOfDate:priorDate})).metrics.collectionProgress,priorCollection);
+            console.log(`PASS: dashboard net collection ${label} void, refund=${payment}, cancelled due=${beforeDue}`);
             const afterPL=await readOperatingPL(client,filters);
             assert.equal(cents(beforePL.netProfit)-cents(afterPL.netProfit),12000000);
             assert.deepEqual(afterPL.directCosts,beforePL.directCosts);

@@ -345,6 +345,16 @@ export async function readDashboard(db,q={}) {
         query(db,`SELECT o.direction,SUM(o.original_amount) AS original,
             SUM(COALESCE((SELECT SUM(CASE WHEN a.allocation_kind='SETTLEMENT' THEN a.amount WHEN a.allocation_kind='REVERSAL' THEN -a.amount ELSE 0 END) FROM public.voucher_allocations a JOIN public.posting_events ve ON ve.document_id=a.voucher_id WHERE a.obligation_id=o.id AND ve.effective_date<=$1::date),0)) AS settled,
             SUM(COALESCE((SELECT SUM(CASE WHEN c.reversal_of_credit_id IS NULL THEN c.amount ELSE -c.amount END) FROM public.obligation_credits c JOIN public.posting_events ce ON ce.id=c.credit_event_id WHERE c.obligation_id=o.id AND ce.effective_date<=$1::date),0)) AS credits
+            , CASE WHEN o.direction='AR' THEN (
+                SELECT COALESCE(SUM(sv.actual_refund),0)
+                FROM public.sale_voids sv
+                JOIN public.vouchers v ON v.document_id=sv.refund_voucher_id
+                WHERE v.party_id IS NOT NULL AND sv.actual_refund>0
+                AND EXISTS (SELECT 1 FROM public.posting_events ve
+                    WHERE ve.document_id=sv.document_id
+                    AND ve.event_kind IN ('POS_SALE_VOID','SAAFI_BIKRI_VOID')
+                    AND ve.effective_date<=$1::date)
+            ) ELSE 0 END AS refunds
             FROM public.obligations o JOIN public.posting_events e ON e.id=o.origin_event_id WHERE e.effective_date<=$1::date AND o.party_id IS NOT NULL GROUP BY o.direction`,[asOf]),
         readIssues(db)
     ]);
@@ -354,7 +364,16 @@ export async function readDashboard(db,q={}) {
     const ledger=(fn,sign=1)=>toFixed2(balances.filter(fn).reduce((a,r)=>a.plus(D(r.net).times(sign)),D(0)));
     const statuses=[['Open','#64748b'],['At Store','#d97706'],['Dispatched','#2563eb'],['Arrived','#0891b2'],['Closed','#15803d']];
     const statusBreakdown=statuses.map(([status,color])=>({status,color,count:trips.rows.filter(t=>t.status===status).length}));
-    const makeProgress=direction=>{const r=progress.find(v=>v.direction===direction);const settled=D(r?.settled||0),net=D(r?.original||0).minus(r?.credits||0),remaining=net.minus(settled);return {settled:toFixed2(settled),remaining:toFixed2(remaining),percent:net.gt(0)?Number(settled.div(net).times(100).toFixed(2)):0};};
+    const makeProgress=direction=>{
+        const r=progress.find(v=>v.direction===direction);
+        // SETTLEMENT minus REVERSAL determines obligation due. SALE_REFUND does not
+        // reopen the obligation, so subtract it from collections only, not from due.
+        const allocated=D(r?.settled||0);
+        const remaining=D(r?.original||0).minus(r?.credits||0).minus(allocated);
+        const settled=direction==='AR'?allocated.minus(r?.refunds||0):allocated;
+        const total=settled.plus(remaining);
+        return {settled:toFixed2(settled),remaining:toFixed2(remaining),percent:total.gt(0)?Number(settled.div(total).times(100).toFixed(2)):0};
+    };
     return {metrics:{asOfDate:asOf,kpis:{activeTripsCount:trips.rows.filter(t=>t.status!=='Closed').length,closedTripsCount:trips.rows.filter(t=>t.status==='Closed').length,
         liquidityTotal:ledger(r=>r.account_group==='Cash & Bank'),partyReceivables:ledger(r=>r.system_key==='AR'),partyPayables:ledger(r=>r.system_key==='AP',-1),warehouseBookValue:ledger(r=>r.system_key==='STOCK'),tripWipValue:ledger(r=>r.system_key==='WIP'),recognizedProfit:summary.accumulatedResult},
         trend6Months:months.map(r=>({...r,income:Number(r.income),expense:Number(r.expense)})),totalTripsCount:trips.rows.length,statusBreakdown,paymentProgress:makeProgress('AP'),collectionProgress:makeProgress('AR'),
