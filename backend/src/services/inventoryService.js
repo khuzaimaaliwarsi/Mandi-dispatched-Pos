@@ -5,6 +5,7 @@ import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './
 import { postJournalEntry, resolveSystemAccounts } from './accountingService.js';
 import { postSettlement } from './settlementService.js';
 import { getCashBankBalance } from './financeService.js';
+import { getIssueAllocations, inspectIssueHistory, planIssuePortion, insertReturnParts } from './tripReturnLots.js';
 
 async function getWarehouseLocationId(client) {
     const res = await client.query("SELECT id FROM public.stock_locations WHERE kind = 'WAREHOUSE' LIMIT 1");
@@ -507,10 +508,15 @@ export async function reconcileTripIssue(client, { issueId, effectiveDate, usedQ
     const doc = await createBusinessDocument(client, { kind: 'TRIP_STOCK_RECONCILE', displayCode, createdBy: actorUserId });
     const evt = await createPostingEvent(client, { documentId: doc.id, eventKind: 'TRIP_STOCK_RECONCILE', effectiveDate, actorUserId, eventKey: `trec:${doc.id}` });
 
-    const mvAlloc = await client.query('SELECT COALESCE(AVG(unit_cost_snapshot), 0)::numeric(18,6) AS avg_cost FROM public.stock_allocations WHERE movement_id = $1', [iss.issue_movement_id]);
-    const unitCost = D(mvAlloc.rows[0].avg_cost);
-    const usedCost = toFixed2(mul(u, unitCost));
-    const retCost = toFixed2(mul(r, unitCost));
+    // Serialize returns with sales and other item allocations. Preserve lot lineage.
+    await client.query('SELECT id FROM public.bardana_items WHERE id=$1 FOR UPDATE', [iss.item_id]);
+    const issueAllocations = await getIssueAllocations(client, iss);
+    const history = await inspectIssueHistory(client, iss, issueAllocations);
+    if (history.missing.length) throw new ValidationError('Existing trip return lot links require repair before further reconciliation');
+    const usedPlan = planIssuePortion(issueAllocations, history.offset, u);
+    const returnPlan = planIssuePortion(issueAllocations, history.offset + u, r);
+    const usedCost = usedPlan.cost;
+    const retCost = returnPlan.cost;
 
     let useMvId = null;
     let retMvId = null;
@@ -536,6 +542,7 @@ export async function reconcileTripIssue(client, { issueId, effectiveDate, usedQ
             [evt.id, iss.item_id, siteId, whId, r, retCost, `Trip return ${displayCode}`]
         );
         retMvId = rm.rows[0].id;
+        await insertReturnParts(client, retMvId, iss.item_id, returnPlan.parts);
         jeLines.push(
             { chartAccountId: sys.get('STOCK').id, debit: retCost, credit: '0.00', tripId: iss.trip_id, description: `Trip Bardana returned` },
             { chartAccountId: sys.get('SITE').id, debit: '0.00', credit: retCost, tripId: iss.trip_id, description: `Trip Bardana returned` }
