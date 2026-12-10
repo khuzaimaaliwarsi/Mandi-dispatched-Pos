@@ -86,8 +86,10 @@ export function SupplierReturnDialog({ item, open, onOpenChange }) {
               >
                 {eligibleLots.map((l) => (
                   <option key={l.purchaseId} value={l.purchaseId}>
-                    {l.date} · {l.party} · Rem: {l.remainingQty} pcs @ Rs. {formatPkr(l.rate)} (AP
-                    Due: Rs. {formatPkr(l.remainingPayable)})
+                    {l.displayRef || 'Purchase'} · {l.batch || 'No batch'} ·{' '}
+                    {l.supplierName || l.supplier || l.party || 'Unknown supplier'} · {l.date} · Rem:{' '}
+                    {l.remainingQty} pcs @ Rs. {formatPkr(l.rate)} (AP Due: Rs.{' '}
+                    {formatPkr(l.remainingPayable)})
                   </option>
                 ))}
               </Select>
