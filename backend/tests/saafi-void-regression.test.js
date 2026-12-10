@@ -10,6 +10,7 @@ import { loadLedgerRows, summarizeParty, assertJournalReconciliation } from '../
 import { getPeriodTrialBalance } from '../src/services/financeReadReports.js';
 import { readOperatingPL, readBalanceSheet, readRefunds } from '../src/services/readModels.js';
 import { todayKarachi } from '../src/utils/dates.js';
+import { getTripPaymentHistory } from '../src/services/tripPaymentHistory.js';
 
 // Explicit opt-in; never connect to a remote or production database.
 const url = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -59,6 +60,10 @@ test('Saafi void: full, partial and unpaid; receipt links, AR credits, journals 
             }
             await client.query('SET CONSTRAINTS ALL IMMEDIATE');
             await client.query('SET CONSTRAINTS ALL DEFERRED');
+            const beforeHistory = await getTripPaymentHistory(client, trip.id);
+            assert.equal(beforeHistory.length, vouchers.length);
+            assert.equal(beforeHistory.reduce((n,v)=>n+cents(v.amount),0), payment*100);
+            assert.ok(beforeHistory.every(v=>v.date===date && v.voucher && v.displayVoucher && v.method && v.allocations.length));
             const beforePL = await readOperatingPL(client,filters);
             const beforeCash = await getCashBankBalance(client,bank.chart_account_id,date);
             const beforeBS = await readBalanceSheet(client,{asOfDate:date});
@@ -79,6 +84,16 @@ test('Saafi void: full, partial and unpaid; receipt links, AR credits, journals 
             assert.equal(allocations.rows.reduce((sum,a)=>sum+cents(a.amount),0),payment*100);
             assert.equal(allocations.rows.length,payment===120000?3:payment?2:0);
             assert.ok(allocations.rows.every(a=>a.same_bill&&a.amount===a.original_amount));
+            const history = await getTripPaymentHistory(client, trip.id);
+            assert.equal(history.length, vouchers.length+(payment ? 1 : 0));
+            assert.equal(history.reduce((n,v)=>n+cents(v.amount),0),0);
+            assert.ok(history.every(v=>v.date===date && v.voucher && v.displayVoucher && v.method && v.allocations.length));
+            if (payment) {
+                const refund = history.find(v=>cents(v.amount)<0);
+                assert.equal(cents(refund.amount),-payment*100);
+                assert.equal(refund.allocations.length,2);
+                assert.ok(refund.allocations.every(ref=>/-S[0-9]+$/.test(ref)));
+            }
             const ledger=await loadLedgerRows(client,[rd.id]);
             const summary=summarizeParty(ledger,date);
             assert.equal(summary.receivable,'0.00'); assert.equal(summary.totalReceived,'0.00');

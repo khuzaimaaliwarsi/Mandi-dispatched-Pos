@@ -4,6 +4,7 @@ import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
 import { withIdempotency } from '../services/idempotencyService.js';
+import { getTripPaymentHistory } from '../services/tripPaymentHistory.js';
 import {
     appendSaafiBikri,
     arriveTrip,
@@ -119,6 +120,18 @@ export function createTripRouter({ dbPool = pool } = {}) {
         try {
             const trips = await listTrips(dbPool, { status: req.query.status || '', search: req.query.search || '' });
             return res.json({ trips });
+        } catch (err) {
+            return next(err);
+        }
+    });
+
+    router.get('/:id/payments', async (req, res, next) => {
+        try {
+            const vouchers = await withTransaction(
+                client => getTripPaymentHistory(client, req.params.id),
+                { dbPool, isolationLevel: 'REPEATABLE READ' }
+            );
+            return res.json({ vouchers });
         } catch (err) {
             return next(err);
         }

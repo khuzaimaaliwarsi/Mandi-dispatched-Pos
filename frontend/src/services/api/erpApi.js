@@ -260,7 +260,10 @@ export const erpApi = {
       ),
     getBill: (id) => apiRequest(`/api/v1/attachments/${id}`).then((r) => r.attachment ?? r),
     getPayments: (tripId) =>
-      apiRequest(`/api/v1/settlements/obligations${qs({ tripId })}`).then((r) => r.obligations),
+      apiRequest(`/api/v1/trips/${encodeURIComponent(tripId)}/payments`).then((r) => {
+        if (!Array.isArray(r?.vouchers)) throw new Error('Invalid trip payment history response');
+        return r.vouchers;
+      }),
     removeBill: (id) => apiRequest(`/api/v1/attachments/trip/${id}`, { method: 'DELETE' }),
   },
   inventory: {

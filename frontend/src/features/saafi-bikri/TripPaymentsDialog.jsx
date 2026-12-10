@@ -10,7 +10,7 @@ import { formatPkr } from '@/lib/formatters';
 
 export function TripPaymentsDialog({ trip, totals, open, onOpenChange, onReceiveAll }) {
   const navigate = useNavigate();
-  const { data: vouchers = [], isLoading } = useQuery({
+  const { data: vouchers = [], isLoading, isError } = useQuery({
     queryKey: ['saafi', 'payments', trip?.id],
     queryFn: () => erpService.saafiBikri.getPayments(trip.id),
     enabled: Boolean(open && trip?.id),
@@ -66,7 +66,7 @@ export function TripPaymentsDialog({ trip, totals, open, onOpenChange, onReceive
       open={open}
       onOpenChange={onOpenChange}
       title="All RD payments"
-      subtitle={`${trip.id} · ${trip.rd?.name || '—'}`}
+      subtitle={`${trip.code || trip.displayRef || trip.display_code || trip.id} · ${trip.rd?.name || '—'}`}
       className="max-w-[820px]"
     >
       <div className="space-y-4">
@@ -95,6 +95,10 @@ export function TripPaymentsDialog({ trip, totals, open, onOpenChange, onReceive
           {isLoading ? (
             <div className="p-6 text-center text-[12px] text-[var(--erp-muted)]">
               Loading payment history...
+            </div>
+          ) : isError ? (
+            <div role="alert" className="p-6 text-center text-[12px] text-[var(--erp-danger)]">
+              Unable to load RD payment history. Please close and reopen to retry.
             </div>
           ) : (
             <DataTable
