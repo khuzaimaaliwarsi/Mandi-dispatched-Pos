@@ -3,11 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Box, BarChart3, Eye, EyeOff, LockKeyhole, Truck, UserRound } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
-import { ErpIcon } from '@/components/shared/ErpIcon';
 import heroImage from '@/assets/mandi-login-hero.webp';
 import './login.css';
 
-const DEFAULT_NAME = 'Mandi Dispatch ERP';
+const DEFAULT_NAME = "Zahid And Son's";
 
 export function LoginPage() {
   const queryClient = useQueryClient();
@@ -19,7 +18,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [failedLogo, setFailedLogo] = useState(null);
-  const { data: branding, isLoading: brandingLoading } = useQuery({
+  const { data: branding } = useQuery({
     queryKey: ['auth', 'branding'],
     queryFn: () => erpService.auth.getBranding(),
     staleTime: 0,
@@ -65,11 +64,11 @@ export function LoginPage() {
         </section>
         <section className="mandi-login-card" aria-labelledby="login-title">
           <header className="mandi-login-heading">
-            <div className={`mandi-login-logo${logo && failedLogo !== logo ? ' has-image' : ''}`}>
-              {!brandingLoading && (logo && failedLogo !== logo ? (
+            {logo && failedLogo !== logo && (
+              <div className="mandi-login-logo has-image">
                 <img src={logo} alt={`${name} logo`} onError={() => setFailedLogo(logo)} />
-              ) : <ErpIcon name="fi-rr-truck-side" className="text-[38px]" />)}
-            </div>
+              </div>
+            )}
             <h1 id="login-title">{name}</h1>
             <p>Sign in to continue to your workspace.</p>
           </header>

@@ -22,7 +22,7 @@
 .mandi-login::after { width: 83vw; height: 35vw; bottom: -27vw; right: -28vw; transform: rotate(-13deg); background: rgba(95, 165, 247, .21); }
 .mandi-login-layout { width: 100%; max-width: 1480px; margin: auto; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: clamp(30px, 5vw, 84px); }
 .mandi-login-hero { min-width: 0; display: flex; flex-direction: column; gap: clamp(20px, 3vw, 44px); }
-.mandi-login-intro h2 { font-size: clamp(28px, 3.15vw, 51px); line-height: 1.12; letter-spacing: -.035em; font-weight: 750; margin: 0 0 14px; overflow-wrap: anywhere; }
+.mandi-login-intro h2 { font-size: clamp(28px, 3.15vw, 51px); line-height: 1.12; letter-spacing: -.035em; font-weight: 600; margin: 0 0 14px; overflow-wrap: anywhere; }
 .mandi-login-intro p { color: var(--login-muted); font-size: clamp(16px, 1.65vw, 27px); line-height: 1.4; margin: 0; }
 .mandi-login-accent { display: block; width: 70px; height: 5px; background: var(--login-blue); border-radius: 8px; margin-top: 20px; }
 .mandi-login-scene { display: block; width: calc(100% + clamp(24px, 5vw, 86px)); max-width: none; margin-left: calc(-1 * clamp(24px, 5vw, 86px)); height: auto; mask-image: linear-gradient(to right, #000 0%, #000 86%, transparent 100%); }
@@ -37,7 +37,7 @@
 .mandi-login-logo { width: clamp(70px, 6vw, 96px); height: clamp(70px, 6vw, 96px); margin: 0 auto 20px; border-radius: 22px; display: grid; place-items: center; overflow: hidden; color: #fff; background: linear-gradient(145deg, #1599ff, #0747b5); }
 .mandi-login-logo.has-image { background: transparent; }
 .mandi-login-logo img { width: 100%; height: 100%; object-fit: contain; }
-.mandi-login-heading h1 { margin: 0; font-size: clamp(24px, 2.45vw, 40px); font-weight: 750; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
+.mandi-login-heading h1 { margin: 0; font-size: clamp(24px, 2.45vw, 40px); font-weight: 600; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
 .mandi-login-heading p { color: var(--login-muted); font-size: clamp(14px, 1.3vw, 20px); margin: 9px 0 0; }
 .mandi-login-form { display: flex; flex-direction: column; gap: 19px; }
 .mandi-login-field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 7px; }
@@ -50,14 +50,14 @@
 .mandi-login-password-toggle svg { width: 20px; height: 20px; }
 .mandi-login-remember { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; cursor: pointer; align-self: flex-start; }
 .mandi-login-remember input { accent-color: var(--login-blue); width: 19px; height: 19px; margin: 0; cursor: pointer; }
-.mandi-login-submit { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--login-blue); color: white; border: 0; border-radius: 10px; font: inherit; font-size: 17px; font-weight: 650; cursor: pointer; transition: background .15s; }
+.mandi-login-submit { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--login-blue); color: white; border: 0; border-radius: 10px; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; transition: background .15s; }
 .mandi-login-submit:hover { background: #0648b0; }
 .mandi-login-submit:disabled { opacity: .65; cursor: wait; }
 .mandi-login-submit svg { width: 22px; height: 22px; }
 .mandi-login button:focus-visible, .mandi-login-remember input:focus-visible { outline: 2px solid var(--login-blue); outline-offset: 3px; }
 .mandi-login-error { border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; border-radius: 8px; padding: 10px 12px; font-size: 13px; }
 .mandi-login-footer { border-top: 1px solid #d7e0eb; text-align: center; color: var(--login-muted); font-size: 14px; margin-top: 24px; padding-top: 20px; }
-.mandi-login-footer strong { color: var(--login-ink); font-size: 16px; font-weight: 750; margin-left: 4px; }
+.mandi-login-footer strong { color: var(--login-ink); font-size: 16px; font-weight: 600; margin-left: 4px; }
 @media (max-width: 900px) {
   .mandi-login { padding: 28px 18px; }
   .mandi-login-layout { grid-template-columns: minmax(0, 1fr); max-width: 510px; }
@@ -86,4 +86,111 @@
   .mandi-login-input-icon { top: 50%; transform: translateY(-50%); }
   .mandi-login-submit { min-height: clamp(40px, 7vh, 48px); }
   .mandi-login-footer { margin-top: clamp(12px, 2.5vh, 20px); padding-top: clamp(10px, 2vh, 16px); }
+}
+
+/* Final Zahid And Son's reference: real market photograph, lighter typography. */
+.mandi-login {
+  background: linear-gradient(130deg, #e5effc 0%, #c8e0fb 55%, #a6d0fa 100%);
+}
+.mandi-login::after { background: rgba(27, 132, 245, .32); }
+.mandi-login-intro { position: relative; padding-left: clamp(20px, 2.4vw, 42px); }
+.mandi-login-intro::before { content: ''; position: absolute; left: 0; top: 0; width: 4px; height: 68%; border-radius: 4px; background: #1686ed; }
+.mandi-login-intro h2, .mandi-login-heading h1 { letter-spacing: -.025em; font-weight: 600; }
+.mandi-login-logo.has-image { border-radius: 0; }
+.mandi-login-features b { font-weight: 500; }
+.mandi-login-footer strong { font-weight: 600; }
+@media (min-width: 901px) {
+  .mandi-login { --page-pad: clamp(24px, 5vw, 86px); padding: clamp(20px, 5vh, 52px) var(--page-pad); }
+  .mandi-login-layout { max-width: none; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(20px, 3.4vw, 56px); min-height: calc(100dvh - 2 * clamp(20px, 5vh, 52px)); }
+  .mandi-login-hero { align-self: stretch; justify-content: center; position: relative; gap: clamp(14px, 2.8vh, 32px); }
+  .mandi-login-intro { padding-top: 2px; }
+  .mandi-login-intro h2 { font-size: clamp(32px, 3.6vw, 60px); }
+  .mandi-login-scene { width: calc(100% + var(--page-pad) + clamp(16px, 2vw, 32px)); margin-left: calc(-1 * var(--page-pad)); height: clamp(220px, 52vh, 520px); max-height: none; object-fit: cover; object-position: center bottom; mask-image: linear-gradient(to right, #000 0%, #000 94%, transparent 100%); }
+  .mandi-login-features { padding-bottom: 8px; }
+  .mandi-login-features span { background: #e4effd; }
+  .mandi-login-card { max-width: min(660px, 100%); justify-self: center; padding: clamp(32px, 4vw, 62px) clamp(28px, 3.5vw, 58px); }
+  .mandi-login-heading { margin-bottom: clamp(24px, 4.8vh, 48px); }
+  .mandi-login-heading h1 { font-size: clamp(30px, 2.9vw, 48px); }
+  .mandi-login-logo { width: clamp(48px, 7vh, 76px); height: clamp(48px, 7vh, 76px); margin-bottom: 12px; }
+}
+@media (min-width: 901px) and (max-height: 800px) {
+  .mandi-login { padding-block: clamp(14px, 3vh, 24px); }
+  .mandi-login-layout { min-height: calc(100dvh - 2 * clamp(14px, 3vh, 24px)); }
+  .mandi-login-hero { gap: clamp(12px, 2.5vh, 22px); }
+  .mandi-login-intro h2 { font-size: clamp(28px, min(3.6vw, 6.5vh), 48px); }
+  .mandi-login-scene { height: clamp(180px, 49vh, 390px); }
+  .mandi-login-card { max-width: 460px; padding: clamp(24px, 4.2vh, 36px) clamp(24px, 2.6vw, 36px); }
+  .mandi-login-heading { margin-bottom: clamp(18px, 3.2vh, 26px); }
+  .mandi-login-heading h1 { font-size: clamp(25px, min(2.9vw, 5.1vh), 36px); }
+  .mandi-login-logo { width: clamp(40px, 7vh, 56px); height: clamp(40px, 7vh, 56px); margin-bottom: 10px; }
+}
+@media (min-width: 901px) and (min-height: 801px) {
+  .mandi-login-intro { padding-left: clamp(28px, 4.3vw, 72px); }
+  .mandi-login-intro::before { left: clamp(0px, 1.8vw, 30px); }
+  .mandi-login-card { padding-block: clamp(52px, 8.1vh, 82px); }
+  .mandi-login-heading { margin-bottom: clamp(30px, 5.2vh, 52px); }
+  .mandi-login-form { gap: clamp(19px, 2.65vh, 26px); }
+  .mandi-login-field label { font-size: clamp(14px, 1.18vw, 19px); }
+  .mandi-login-input-wrap input { height: clamp(50px, 6.15vh, 60px); font-size: clamp(15px, 1.15vw, 19px); }
+  .mandi-login-input-icon { top: 50%; transform: translateY(-50%); }
+  .mandi-login-remember { font-size: clamp(14px, 1.1vw, 18px); }
+  .mandi-login-submit { min-height: clamp(52px, 7vh, 66px); font-size: clamp(17px, 1.4vw, 23px); }
+  .mandi-login-footer { margin-top: 26px; padding-top: 24px; font-size: clamp(14px, 1.15vw, 19px); }
+  .mandi-login-footer strong { font-size: clamp(16px, 1.35vw, 22px); }
+}
+
+/* Reference-matched continuous background and proportional desktop composition. */
+@media (min-width: 901px) {
+  .mandi-login {
+    --login-blue: #0754bc;
+    --login-ink: #101f42;
+    --login-muted: #344866;
+    --reference-scale: min(1vw, 1.7778vh);
+    padding: 0;
+    min-height: 100dvh;
+    background: #dceafa;
+  }
+  .mandi-login::before, .mandi-login::after { display: none; }
+  .mandi-login-layout { position: relative; display: block; width: 100%; max-width: none; min-height: 100dvh; margin: 0; }
+  .mandi-login-hero { position: absolute; inset: 0; display: block; pointer-events: none; }
+  .mandi-login-scene { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; object-fit: fill; mask-image: none; z-index: 0; }
+  .mandi-login-intro { position: absolute; z-index: 1; top: 11.2%; left: 6.95%; width: 44%; padding: 0 0 0 2.65vw; }
+  .mandi-login-intro::before { left: 0; top: .2vh; height: 62%; width: 4px; }
+  .mandi-login-intro h2 { font-size: clamp(28px, calc(3.6 * var(--reference-scale)), 66px); font-weight: 600; letter-spacing: -.025em; margin: 0 0 1.1vh; line-height: 1.13; }
+  .mandi-login-intro p { font-size: clamp(15px, calc(1.8 * var(--reference-scale)), 30px); line-height: 1.35; color: var(--login-muted); }
+  .mandi-login-accent { width: 5.65vw; height: max(4px, .6vh); margin-top: 2.6vh; background: #0783ed; }
+  .mandi-login-features { position: absolute; z-index: 1; left: 5.1%; bottom: 8.2%; width: 44.5%; gap: 1.25vw; padding: 0; }
+  .mandi-login-features > div { gap: .85vw; }
+  .mandi-login-features > div + div { padding-left: 1.5vw; border-left-color: #7f92a9; }
+  .mandi-login-features span { width: calc(3.9 * var(--reference-scale)); height: calc(4.0 * var(--reference-scale)); min-width: 32px; min-height: 32px; background: #e1edfc; border-radius: 12px; }
+  .mandi-login-features b { font-size: clamp(11px, calc(1.26 * var(--reference-scale)), 22px); font-weight: 500; color: var(--login-ink); }
+  .mandi-login-card { position: relative; z-index: 2; margin-left: 54.35%; top: 11.55vh; width: 40%; max-width: none; min-height: 76.5vh; padding: 10.2vh 3.5vw 4.2vh; border: 1px solid #fff; border-radius: clamp(22px, 2.05vw, 36px); background: #fff; box-shadow: 0 12px 36px #294f7e26; }
+  .mandi-login-heading { margin-bottom: 5.4vh; }
+  .mandi-login-heading h1 { font-size: clamp(25px, calc(2.95 * var(--reference-scale)), 52px); font-weight: 600; letter-spacing: -.022em; }
+  .mandi-login-heading p { font-size: clamp(14px, calc(1.48 * var(--reference-scale)), 25px); margin-top: 1.05vh; line-height: 1.35; }
+  .mandi-login-form { gap: 2.55vh; }
+  .mandi-login-field label { font-size: clamp(13px, calc(1.22 * var(--reference-scale)), 21px); font-weight: 600; margin-bottom: .8vh; line-height: 1.2; }
+  .mandi-login-input-wrap input { height: 6.2vh; min-height: 38px; border-radius: clamp(9px, .85vw, 15px); font-size: clamp(13px, calc(1.16 * var(--reference-scale)), 20px); padding-left: clamp(35px, 4.1vw, 69px); border-color: #cbd6e6; }
+  .mandi-login-input-icon { left: clamp(12px, 1.25vw, 22px); top: 50%; transform: translateY(-50%); width: clamp(17px, 1.5vw, 25px); height: clamp(17px, 1.5vw, 25px); }
+  .mandi-login-password-toggle { width: clamp(36px, 4vw, 64px); }
+  .mandi-login-password-toggle svg { width: clamp(17px, 1.6vw, 27px); height: clamp(17px, 1.6vw, 27px); }
+  .mandi-login-remember { font-size: clamp(13px, calc(1.2 * var(--reference-scale)), 21px); font-weight: 500; gap: 1vw; }
+  .mandi-login-remember input { width: clamp(18px, calc(1.9 * var(--reference-scale)), 32px); height: clamp(18px, calc(1.9 * var(--reference-scale)), 32px); }
+  .mandi-login-submit { min-height: 7.1vh; border-radius: clamp(9px, .85vw, 15px); font-size: clamp(16px, calc(1.5 * var(--reference-scale)), 26px); font-weight: 600; }
+  .mandi-login-submit svg { width: clamp(20px, 1.8vw, 30px); height: clamp(20px, 1.8vw, 30px); }
+  .mandi-login-footer { margin-top: 2.9vh; padding-top: 2.4vh; font-size: clamp(13px, calc(1.2 * var(--reference-scale)), 21px); }
+  .mandi-login-footer strong { font-size: clamp(15px, calc(1.45 * var(--reference-scale)), 25px); }
+  .mandi-login-card:has(.mandi-login-logo) { padding-top: 3vh; }
+  .mandi-login-logo.has-image { width: clamp(38px, 7vh, 76px); height: clamp(38px, 7vh, 76px); margin-bottom: 1vh; }
+  .mandi-login-card:has(.mandi-login-error) { top: 5vh; min-height: 76.5vh; padding-top: 4vh; }
+}
+@media (min-width: 901px) and (max-height: 560px) {
+  .mandi-login-layout { min-height: max(100dvh, 535px); }
+  .mandi-login-card { top: 4vh; padding-block: 4vh; }
+  .mandi-login-heading { margin-bottom: 3vh; }
+  .mandi-login-form { gap: 2vh; }
+}
+@media (min-width: 901px) {
+  .mandi-login-card { --compact-card-width: min(40vw, clamp(400px, 33.7vw, 540px)); position: relative; left: calc(74.35% - var(--compact-card-width) / 2); width: var(--compact-card-width); max-width: none; margin: 0; justify-self: auto; padding-inline: clamp(24px, 2.6vw, 36px); }
+  .mandi-login-intro h2 { font-weight: 600; }
 }
