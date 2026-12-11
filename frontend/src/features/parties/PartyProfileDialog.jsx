@@ -6,6 +6,8 @@ import { LEDGER_ROLES } from '@/app/navigation';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { validContactPhone } from '@/lib/phone';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 
@@ -67,6 +69,10 @@ export function PartyProfileDialog({ party = null, defaultRole = 'Supplier', ope
   const handleSubmit = (e) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!validContactPhone(form.phone)) {
+      setErrorMsg('Phone must contain at most 11 digits.');
+      return;
+    }
     mutation.mutate(form);
   };
 
@@ -116,10 +122,10 @@ export function PartyProfileDialog({ party = null, defaultRole = 'Supplier', ope
           </div>
           <div>
             <Label htmlFor="pp-phone">Phone</Label>
-            <Input
+            <PhoneInput
               id="pp-phone"
               value={form.phone}
-              onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+              onValueChange={(phone) => setForm((p) => ({ ...p, phone }))}
             />
           </div>
           <div className={isEdit ? 'md:col-span-2' : ''}>

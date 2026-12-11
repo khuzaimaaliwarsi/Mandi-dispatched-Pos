@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { todayKarachi } from '@/domain/dates';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PartySelectWithCreate } from '@/features/parties/PartySelectWithCreate';
+import { TripLoadFields, validTripLoad } from './TripLoadFields';
 
 function StartTripDialogInner({ trip, onOpenChange }) {
   const queryClient = useQueryClient();
@@ -15,6 +17,12 @@ function StartTripDialogInner({ trip, onOpenChange }) {
   });
   const [dispatchTime, setDispatchTime] = useState('09:00');
   const [errorMsg, setErrorMsg] = useState('');
+  const [load, setLoad] = useState(() => ({ unitId: trip.registered_load?.unitId || '', quantity: trip.registered_load?.quantity || '' }));
+  const [rdId, setRdId] = useState(trip.rd?.id || trip.rd_party_id || '');
+  const { data: units = [], isLoading: unitsLoading } = useQuery({
+    queryKey: ['settings', 'units', 'commodity-active'],
+    queryFn: () => erpService.settings.getUnits({ commodityOnly: true, activeOnly: true }),
+  });
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -22,10 +30,14 @@ function StartTripDialogInner({ trip, onOpenChange }) {
         effectiveDate: dispatchDate,
         dispatchDate,
         dispatchTime,
+        tripLoad: load,
+        rdPartyId: rdId || null,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['trips'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['parties'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
       onOpenChange(false);
     },
     onError: (err) => {
@@ -44,7 +56,11 @@ function StartTripDialogInner({ trip, onOpenChange }) {
       setErrorMsg(`Departure date cannot precede registration date (${trip.date}).`);
       return;
     }
-    mutation.mutate();
+    if (!validTripLoad(load.unitId, load.quantity) || !units.some(u => u.id === load.unitId)) {
+      setErrorMsg('Select a measurement unit and enter a positive quantity (up to 6 decimals).');
+      return;
+    }
+    if (!mutation.isPending) mutation.mutate();
   };
 
   return (
@@ -53,11 +69,11 @@ function StartTripDialogInner({ trip, onOpenChange }) {
       onOpenChange={onOpenChange}
       title={`Start Trip — ${trip.code || trip.display_code || 'Trip'}`}
       subtitle={`${trip.truck} · ${trip.from} → ${trip.to}${trip.storeName ? ` (Held at ${trip.storeName})` : ''}`}
-      className="max-w-[460px]"
+      className="max-w-[600px]"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-[12.5px] text-[var(--erp-muted)]">
-          Confirm actual departure date and time. Historical holding store details will be
+          Confirm actual departure date, time, measurement unit, quantity and RD. Historical holding store details will be
           preserved.
         </p>
 
@@ -83,13 +99,20 @@ function StartTripDialogInner({ trip, onOpenChange }) {
           </div>
         </div>
 
+        <TripLoadFields prefix="dispatch-load" units={units} unitId={load.unitId} quantity={load.quantity}
+          savedLoad={trip.registered_load} onChange={setLoad} />
+        <div>
+          <Label htmlFor="dispatch-rd">RD (Destination Selling Party)</Label>
+          <PartySelectWithCreate id="dispatch-rd" role="Receiver" value={rdId} onChange={(id) => setRdId(id)}
+            placeholder="Select RD (required before Saafi Bikri)..." />
+        </div>
         {errorMsg && <p className="text-[12px] text-[var(--erp-danger)] font-medium">{errorMsg}</p>}
 
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="default" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={mutation.isPending}>
+          <Button type="submit" variant="primary" disabled={mutation.isPending || unitsLoading}>
             {mutation.isPending ? 'Starting...' : 'Confirm Dispatch'}
           </Button>
         </div>

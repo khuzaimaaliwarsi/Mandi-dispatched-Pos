@@ -15,8 +15,11 @@ import { LoadingState } from '@/components/shared/LoadingState';
 import { PartySelectWithCreate } from '@/features/parties/PartySelectWithCreate';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { validContactPhone } from '@/lib/phone';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { TripLoadFields, validTripLoad } from './TripLoadFields';
 import { formatPkr } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 
@@ -94,6 +97,8 @@ function buildInitialDraft(existingTrip) {
       driver: '',
       driverPhone: '',
       rdId: '',
+      loadUnitId: '',
+      loadQuantity: '',
       notes: '',
       position: 'At Store',
       storeName: '',
@@ -116,6 +121,8 @@ function buildInitialDraft(existingTrip) {
     driver: existingTrip.driver || '',
     driverPhone: existingTrip.driverPhone || existingTrip.driver_phone || '',
     rdId: existingTrip.rd?.id || '',
+    loadUnitId: existingTrip.registered_load?.unitId || '',
+    loadQuantity: existingTrip.registered_load?.quantity || '',
     notes: existingTrip.notes || '',
     position:
       existingTrip.status === 'Dispatched' || existingTrip.status === 'Arrived'
@@ -234,6 +241,8 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   });
 
   const [draft, setDraft] = useState(initialDraft);
+  const canEditLoad = !isEdit || ['Open', 'At Store'].includes(existingTrip.status);
+  const loadChanged = !isEdit || draft.loadUnitId !== (existingTrip.registered_load?.unitId || '') || draft.loadQuantity !== (existingTrip.registered_load?.quantity || '');
   const [additionDate, setAdditionDate] = useState(() => todayKarachi());
   const stockAsOf = isEdit ? additionDate : draft.date;
   const { data: stockItems = [] } = useQuery({
@@ -473,10 +482,22 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
     }
 
     if (idx === 2) {
+      if (canEditLoad && loadChanged && (!validTripLoad(draft.loadUnitId, draft.loadQuantity) || !units.some(u => u.id === draft.loadUnitId))) {
+        setErrorMsg('Select a measurement unit and enter a positive trip quantity (up to 6 decimals).');
+        return false;
+      }
       if (!draft.truck.trim() || !draft.from.trim() || !draft.to.trim() || !draft.date) {
         setErrorMsg(
           'Registration date, truck registration, origin city, and destination city are required.'
         );
+        return false;
+      }
+      if (!/^[0-9]{0,11}$/.test(draft.driverPhone || '')) {
+        setErrorMsg('Driver phone must contain at most 11 digits.');
+        return false;
+      }
+      if (draft.position === 'At Store' && !validContactPhone(draft.storePhone || '')) {
+        setErrorMsg('Store contact must contain at most 11 digits.');
         return false;
       }
       if (draft.position === 'At Store' && !draft.storeName.trim()) {
@@ -611,6 +632,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
           truckRegistration: draft.truck.trim(), originCity: draft.from.trim(), destinationCity: draft.to.trim(),
           driver: draft.driver || '', driverPhone: draft.driverPhone || '', notes: draft.notes || '',
           rdPartyId: draft.rdId || null, version: existingTrip.version,
+          ...(canEditLoad && loadChanged && prepared.tripLoad ? { tripLoad: prepared.tripLoad } : {}),
           idempotencyKey: createRequestKey,
           ...(goods.length || expenses.length || bardanaItems.length ? { additions: { effectiveDate: additionDate, goods, expenses, bardanaItems } } : {}),
         });
@@ -1117,9 +1139,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                 </div>
                 <div>
                   <Label>Store Contact</Label>
-                  <Input
+                  <PhoneInput
                     value={draft.storePhone}
-                    onChange={(e) => setDraft((p) => ({ ...p, storePhone: e.target.value }))}
+                    onValueChange={(storePhone) => setDraft((p) => ({ ...p, storePhone }))}
                   />
                 </div>
               </div>
@@ -1196,15 +1218,17 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
               </div>
               <div>
                 <Label>Driver Phone</Label>
-                <Input
+                <PhoneInput
                   value={draft.driverPhone || ''}
-                  inputMode="numeric"
-                  maxLength={11}
-                  onChange={(e) => setDraft((p) => ({ ...p, driverPhone: e.target.value.replace(/\D/g, '').slice(0, 11) }))}
+                  onValueChange={(driverPhone) => setDraft((p) => ({ ...p, driverPhone }))}
                   placeholder="03XXXXXXXXX"
                 />
               </div>
             </div>
+
+            <TripLoadFields prefix="registered-load" units={units} unitId={draft.loadUnitId} quantity={draft.loadQuantity}
+              savedLoad={existingTrip?.registered_load} disabled={!canEditLoad} required={!isEdit}
+              onChange={({ unitId, quantity }) => setDraft(p => ({ ...p, loadUnitId: unitId, loadQuantity: quantity }))} />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
@@ -1591,6 +1615,14 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                     </td>
                     <td className="px-3.5 py-2.5 text-right font-medium">
                       {summary.totalWeightKg} KG
+                    </td>
+                  </tr>
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Registered Load</td>
+                    <td className="px-3.5 py-2.5 text-right font-medium">
+                      {validTripLoad(draft.loadUnitId, draft.loadQuantity)
+                        ? `${draft.loadQuantity} × ${units.find((unit) => unit.id === draft.loadUnitId)?.name || existingTrip?.registered_load?.unitName || 'Unit'}`
+                        : '—'}
                     </td>
                   </tr>
                   <tr className="border-b border-[var(--erp-border)]">

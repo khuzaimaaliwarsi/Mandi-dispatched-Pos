@@ -17,6 +17,7 @@ export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
     driverPhone: draft.driverPhone || '',
     notes: draft.notes,
     rdPartyId: draft.rdId || null,
+    ...(draft.loadUnitId && draft.loadQuantity ? { tripLoad: { unitId: draft.loadUnitId, quantity: draft.loadQuantity } } : {}),
     position,
     dispatchDate: position === 'Dispatched' ? draft.dispatchDate : undefined,
     dispatchTime: position === 'Dispatched' ? draft.dispatchTime : undefined,

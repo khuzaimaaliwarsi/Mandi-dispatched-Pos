@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { validContactPhone } from '../utils/contactPhone.js';
 import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { loadLedgerRows, summarizeParty, buildStatement, paymentHistory, assertJournalReconciliation, cents } from '../services/partyLedgerReadModel.js';
@@ -31,7 +32,7 @@ const ROLES = [
 const createPartySchema = z.object({
     name: z.string().trim().min(1).max(120),
     business: z.string().max(120).optional(),
-    phone: z.string().max(40).optional(),
+    phone: z.string().refine(validContactPhone, 'Phone must contain at most 11 digits').optional(),
     address: z.string().max(240).optional(),
     ledgerRole: z.enum(ROLES)
 });
@@ -39,7 +40,7 @@ const createPartySchema = z.object({
 const updatePartySchema = z.object({
     name: z.string().trim().min(1).max(120).optional(),
     business: z.string().max(120).optional(),
-    phone: z.string().max(40).optional(),
+    phone: z.string().refine(validContactPhone, 'Phone must contain at most 11 digits').optional(),
     address: z.string().max(240).optional(),
     active: z.boolean().optional()
 });

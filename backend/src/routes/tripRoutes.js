@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { validContactPhone } from '../utils/contactPhone.js';
 import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
@@ -19,6 +20,8 @@ import {
 
 const driverPhoneSchema = z.string().regex(/^[0-9]{0,11}$/, 'Driver phone must contain at most 11 digits');
 
+const tripLoadSchema = z.object({ unitId: z.string().uuid(), quantity: z.union([z.string(), z.number()]) }).strict();
+
 export const createTripSchema = z.object({
     registeredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     truckRegistration: z.string().trim().min(1).max(40),
@@ -28,6 +31,7 @@ export const createTripSchema = z.object({
     driverPhone: driverPhoneSchema.optional(),
     notes: z.string().max(300).optional(),
     rdPartyId: z.string().uuid().nullable().optional(),
+    tripLoad: tripLoadSchema.optional(),
     position: z.enum(['At Store', 'Dispatched']).default('Dispatched'),
     dispatchDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
@@ -35,7 +39,7 @@ export const createTripSchema = z.object({
         storeName: z.string().trim().min(1),
         ownerName: z.string().optional(),
         location: z.string().optional(),
-        phone: z.string().optional()
+        phone: z.string().refine(validContactPhone, 'Phone must contain at most 11 digits').optional()
     }).nullable().optional(),
     goods: z.array(
         z.object({
@@ -83,6 +87,7 @@ export const updateTripSchema = z.object({
     driverPhone: driverPhoneSchema.optional(),
     notes: z.string().max(300).optional(),
     rdPartyId: z.string().uuid().nullable().optional(),
+    tripLoad: tripLoadSchema.optional(),
     additions: z.object({
         effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         goods: z.array(createTripSchema.shape.goods.element.strict()).max(200).default([]),
@@ -212,7 +217,7 @@ export function createTripRouter({ dbPool = pool } = {}) {
         }
     });
 
-    router.post('/:id/dispatch', validateBody(closeSchema.extend({ dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional() })), async (req, res, next) => {
+    router.post('/:id/dispatch', validateBody(closeSchema.extend({ dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(), tripLoad: tripLoadSchema.optional(), rdPartyId: z.string().uuid().nullable().optional() })), async (req, res, next) => {
         try {
             const trip = await withTransaction(
                 (client) => dispatchTrip(client, { tripId: req.params.id, ...req.validatedBody, actorUserId: req.user.id, requestId: req.requestId }),

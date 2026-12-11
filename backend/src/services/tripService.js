@@ -5,6 +5,7 @@ import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './
 import { postJournalEntry, resolveSystemAccounts } from './accountingService.js';
 import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
+import { resolveTripLoad } from './tripLoad.js';
 import { enrichTripRead } from './tripReadModel.js';
 import { getCashBankBalance } from './financeService.js';
 import { isValidIsoDate, todayKarachi } from '../utils/dates.js';
@@ -84,6 +85,7 @@ export async function createTrip(
         driverPhone = '',
         notes = '',
         rdPartyId = null,
+        tripLoad,
         position = 'Dispatched',
         storeHolding = null,
         dispatchDate = registeredDate,
@@ -100,6 +102,8 @@ export async function createTrip(
     }
 
     if (position === 'Dispatched' && dispatchDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
+    const load = await resolveTripLoad(client, tripLoad);
+    if (load && rdPartyId) await partyName(client, rdPartyId, 'Receiver');
     const displayCode = await nextDocumentCode(client, 'TRP');
     const tripDoc = await createBusinessDocument(client, {
         kind: 'TRIP',
@@ -122,6 +126,11 @@ export async function createTrip(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [tripDoc.id, registeredDate, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, finalStatus, driverPhone]
     );
+
+    if (load) {
+        await client.query(`UPDATE public.trips SET registered_load=$2::jsonb, dispatch_load=$3::jsonb WHERE document_id=$1`,
+            [tripDoc.id, JSON.stringify(load), finalStatus === 'Dispatched' ? JSON.stringify(load) : null]);
+    }
 
     const teRes = await client.query(
         `INSERT INTO public.trip_events (trip_id, posting_event_id, event_type, from_status, to_status, actual_date, actual_at)
@@ -161,7 +170,7 @@ export async function createTrip(
         targetEntity: 'trips',
         targetId: tripDoc.id,
         requestId,
-        safeChangeSummary: { displayCode, status: finalStatus, totalWip: toFixed2(totalWip) }
+        safeChangeSummary: { displayCode, status: finalStatus, totalWip: toFixed2(totalWip), ...(load ? { registeredLoad: load } : {}) }
     });
 
     return { id: tripDoc.id, documentId: tripDoc.id, displayCode, status: finalStatus };
@@ -536,7 +545,7 @@ export async function closeTrip(client, { tripId, effectiveDate, actorUserId, re
 
 export async function updateTrip(
     client,
-    { tripId, truckRegistration, originCity, destinationCity, driver, driverPhone, notes, rdPartyId, version, additions, actorUserId, requestId }
+    { tripId, truckRegistration, originCity, destinationCity, driver, driverPhone, notes, rdPartyId, tripLoad, version, additions, actorUserId, requestId }
 ) {
     const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
@@ -551,6 +560,9 @@ export async function updateTrip(
         if (sales.rows.length) throw new ValidationError('RD cannot be changed after Saafi Bikri has been posted');
         if (rdPartyId) await partyName(client, rdPartyId, 'Receiver');
     }
+    const load = await resolveTripLoad(client, tripLoad);
+    if (load && !['Open', 'At Store'].includes(trip.status)) throw new ValidationError('Registered load can only be edited before dispatch');
+    if (load) await client.query('UPDATE public.trips SET registered_load=$2::jsonb WHERE document_id=$1', [tripId, JSON.stringify(load)]);
     if (additions) {
         const { effectiveDate, goods = [], expenses = [], bardanaItems = [] } = additions;
         if (goods.length || expenses.length || bardanaItems.length) {
@@ -588,19 +600,28 @@ export async function updateTrip(
          RETURNING *`,
         [tripId, truckRegistration ?? null, originCity ?? null, destinationCity ?? null, driver ?? null, notes ?? null, rdPartyId ?? null, rdPartyId !== undefined, driverPhone ?? null]
     );
-    await recordAuditEvent(client, { actorUserId, action: 'UPDATE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId, safeChangeSummary: additions ? { effectiveDate: additions.effectiveDate, newGoods: additions.goods?.length || 0, newExpenses: additions.expenses?.length || 0, newBardanaIssues: additions.bardanaItems?.length || 0 } : {} });
+    await recordAuditEvent(client, { actorUserId, action: 'UPDATE_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId, safeChangeSummary: { ...(additions ? { effectiveDate: additions.effectiveDate, newGoods: additions.goods?.length || 0, newExpenses: additions.expenses?.length || 0, newBardanaIssues: additions.bardanaItems?.length || 0 } : {}), ...(load ? { registeredLoad: load } : {}) } });
     const row = res.rows[0];
     return { ...row, id: row.document_id, documentId: row.document_id };
 }
 
-export async function dispatchTrip(client, { tripId, effectiveDate, dispatchTime, actorUserId, requestId }) {
-    const tRes = await client.query('SELECT status, registered_date FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+export async function dispatchTrip(client, { tripId, effectiveDate, dispatchTime, tripLoad, rdPartyId, actorUserId, requestId }) {
+    const tRes = await client.query('SELECT status, registered_date, rd_party_id FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
     const registration = tRes.rows[0].registered_date;
     const registeredDate = registration instanceof Date ? registration.toISOString().slice(0, 10) : String(registration).slice(0, 10);
     if (effectiveDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
     const fromStatus = tRes.rows[0].status;
     if (!['Open', 'At Store'].includes(fromStatus)) throw new ValidationError(`Cannot dispatch trip from status ${fromStatus}`);
+
+    const load = await resolveTripLoad(client, tripLoad);
+    if (rdPartyId !== undefined && rdPartyId !== tRes.rows[0].rd_party_id) {
+        const sales = await client.query('SELECT 1 FROM public.rd_sale_updates WHERE trip_id=$1 LIMIT 1', [tripId]);
+        if (sales.rows.length) throw new ValidationError('RD cannot be changed after Saafi Bikri has been posted');
+        if (rdPartyId) await partyName(client, rdPartyId, 'Receiver');
+        await client.query('UPDATE public.trips SET rd_party_id=$2 WHERE document_id=$1', [tripId, rdPartyId]);
+    }
+    if (load) await client.query('UPDATE public.trips SET dispatch_load=$2::jsonb WHERE document_id=$1', [tripId, JSON.stringify(load)]);
 
     const evt = await createPostingEvent(client, { documentId: tripId, eventKind: 'TRIP_DISPATCH', effectiveDate, actorUserId, eventKey: `trip:dispatch:${tripId}` });
     await client.query(
@@ -609,7 +630,7 @@ export async function dispatchTrip(client, { tripId, effectiveDate, dispatchTime
         [tripId, evt.id, fromStatus, effectiveDate, dispatchTime ? `${effectiveDate}T${dispatchTime}:00+05:00` : null]
     );
     await client.query("UPDATE public.trips SET status = 'Dispatched', version = version + 1 WHERE document_id = $1", [tripId]);
-    await recordAuditEvent(client, { actorUserId, action: 'DISPATCH_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId });
+    await recordAuditEvent(client, { actorUserId, action: 'DISPATCH_TRIP', targetDocumentId: tripId, targetEntity: 'trips', targetId: tripId, requestId, safeChangeSummary: { ...(load ? { dispatchLoad: load } : {}), ...(rdPartyId !== undefined ? { rdPartyId } : {}) } });
     return { tripId, status: 'Dispatched' };
 }
 

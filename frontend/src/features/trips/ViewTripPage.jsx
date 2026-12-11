@@ -356,6 +356,14 @@ export function ViewTripPage() {
             <div className="text-[11px] text-[var(--erp-muted)]">Holding store</div>
             <div className="font-semibold">{trip.storeName || '—'}</div>
           </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Registered measurement / quantity</div>
+            <div className="font-semibold">{trip.registered_load ? `${trip.registered_load.quantity} × ${trip.registered_load.unitName}` : '—'}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Dispatched measurement / quantity</div>
+            <div className="font-semibold">{trip.dispatch_load ? `${trip.dispatch_load.quantity} × ${trip.dispatch_load.unitName}` : '—'}</div>
+          </div>
         </div>
       </SectionPanel>
 

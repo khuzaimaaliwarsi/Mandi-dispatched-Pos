@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getWorkspaceStatus } from '../services/workspaceStatus.js';
 import { z } from 'zod';
+import { validContactPhone } from '../utils/contactPhone.js';
 import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
@@ -20,7 +21,7 @@ import {
 const profileSchema = z.object({
     name: z.string().trim().min(1).max(120),
     address: z.string().max(300).optional(),
-    phone: z.string().max(40).optional(),
+    phone: z.string().refine(validContactPhone, 'Phone must contain at most 11 digits').optional(),
     email: z.string().max(120).optional(),
     logoAttachmentId: z.string().uuid().nullable().optional(),
     // Existing settings UI sends a data URL; empty string explicitly removes the logo.

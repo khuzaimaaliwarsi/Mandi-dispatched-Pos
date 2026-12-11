@@ -7,6 +7,8 @@ import { StatusLabel } from '@/components/shared/StatusLabel';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { validContactPhone } from '@/lib/phone';
 import { Label } from '@/components/ui/label';
 
 function unitErrorMessage(err, fallback) {
@@ -69,6 +71,10 @@ function CompanyProfileSection({ profile }) {
     setMessage('');
     setErrorMsg('');
     if (logoReading || mutation.isPending) return;
+    if (!validContactPhone(phone)) {
+      setErrorMsg('Phone must contain at most 11 digits.');
+      return;
+    }
     mutation.mutate({ name, phone, email, address, ...(logo !== (profile?.logo || '') ? { logo } : {}) });
   };
 
@@ -90,10 +96,10 @@ function CompanyProfileSection({ profile }) {
           </div>
           <div>
             <Label htmlFor="cp-phone">Phone</Label>
-            <Input
+            <PhoneInput
               id="cp-phone"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onValueChange={setPhone}
               placeholder="0300-0000000"
             />
           </div>

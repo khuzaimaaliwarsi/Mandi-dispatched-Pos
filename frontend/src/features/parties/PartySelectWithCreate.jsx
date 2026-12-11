@@ -6,6 +6,8 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { validContactPhone } from '@/lib/phone';
 import { Label } from '@/components/ui/label';
 
 const ROLE_DISPLAY = {
@@ -82,6 +84,10 @@ export function PartySelectWithCreate({
       setErrorMsg(`Phone number is required for ${roleLabel}.`);
       return;
     }
+    if (!validContactPhone(formState.phone)) {
+      setErrorMsg('Phone must contain at most 11 digits.');
+      return;
+    }
     createMutation.mutate({
       ...formState,
       type: role,
@@ -152,10 +158,10 @@ export function PartySelectWithCreate({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="qa-party-phone">Phone</Label>
-              <Input
+              <PhoneInput
                 id="qa-party-phone"
                 value={formState.phone}
-                onChange={(e) => setFormState((s) => ({ ...s, phone: e.target.value }))}
+                onValueChange={(phone) => setFormState((s) => ({ ...s, phone }))}
                 placeholder="03xx-xxxxxxx"
               />
             </div>
