@@ -95,6 +95,7 @@ async function getPurchaseDocument(id) {
 export const erpApi = {
   auth: {
     me: () => apiRequest('/api/v1/auth/me'),
+    getBranding: async () => (await apiRequest('/api/v1/auth/branding')).branding,
     login: (payload) => apiRequest('/api/v1/auth/login', { method: 'POST', body: payload }),
     logout: () => apiRequest('/api/v1/auth/logout', { method: 'POST' }),
     updateProfile: (payload) =>

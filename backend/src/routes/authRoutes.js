@@ -6,10 +6,12 @@ import { SESSION_COOKIE_NAME } from '../middleware/auth.js';
 import { changeAdminPassword, loginAdmin, logoutSessionByToken, verifyPassword } from '../services/authService.js';
 import { ValidationError, ConflictError, AuthError } from '../utils/errors.js';
 import { pool } from '../db/pool.js';
+import { getPublicBranding } from '../services/settingsService.js';
 
 const loginSchema = z.object({
     username: z.string().trim().min(1, 'Username is required').max(120),
-    password: z.string().min(1, 'Password is required').max(256)
+    password: z.string().min(1, 'Password is required').max(256),
+    rememberMe: z.boolean().optional()
 });
 
 const changePasswordSchema = z.object({
@@ -34,6 +36,16 @@ export function createAuthRouter({ env, authenticate, dbPool = pool }) {
         maxAge: env.SESSION_TTL_HOURS * 60 * 60 * 1000
     };
 
+    // Only public display branding is available before authentication.
+    router.get('/branding', async (_req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            return res.json({ branding: await getPublicBranding(dbPool) });
+        } catch (err) {
+            return next(err);
+        }
+    });
+
     router.post('/login', loginLimiter, validateBody(loginSchema), async (req, res, next) => {
         try {
             const result = await loginAdmin(
@@ -44,7 +56,10 @@ export function createAuthRouter({ env, authenticate, dbPool = pool }) {
                 },
                 { dbPool }
             );
-            res.cookie(SESSION_COOKIE_NAME, result.rawToken, cookieOptions);
+            // Preserve existing clients' behavior; unchecked means a browser-session cookie.
+            const { maxAge, ...sessionCookieOptions } = cookieOptions;
+            res.cookie(SESSION_COOKIE_NAME, result.rawToken,
+                req.validatedBody.rememberMe === false ? sessionCookieOptions : { ...sessionCookieOptions, maxAge });
             return res.status(200).json({ user: result.user });
         } catch (err) {
             return next(err);

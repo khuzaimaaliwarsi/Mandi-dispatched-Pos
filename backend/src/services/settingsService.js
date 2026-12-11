@@ -22,6 +22,20 @@ export async function getCompanyProfile(dbPool) {
     return res.rows[0] || null;
 }
 
+// Public login branding intentionally excludes all contact, accounting and attachment metadata.
+export async function getPublicBranding(dbPool) {
+    const { rows } = await dbPool.query(
+        `SELECT CASE WHEN a.mime_type IN ('image/png', 'image/jpeg', 'image/webp')
+                          AND a.byte_size <= ${LOGO_MAX_BYTES}
+                     THEN 'data:' || a.mime_type || ';base64,' || replace(encode(a.content, 'base64'), chr(10), '')
+                     ELSE '' END AS logo
+         FROM public.company_profile p
+         LEFT JOIN public.attachments a ON a.id = p.logo_attachment_id
+         WHERE p.singleton_id = 1`, []
+    );
+    return { logo: rows[0]?.logo || '' };
+}
+
 export async function updateCompanyProfile(client, { name, address = '', phone = '', email = '', logo, logoAttachmentId, cutoverDate, actorUserId, requestId }) {
     if (logo !== undefined) {
         if (logoAttachmentId !== undefined) throw new ValidationError('Provide either logo or logoAttachmentId, not both');
