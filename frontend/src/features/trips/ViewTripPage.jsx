@@ -19,6 +19,16 @@ import { TripVoidDialog } from '@/features/saafi-bikri/TripVoidDialog';
 import { Button } from '@/components/ui/button';
 import { formatPkr } from '@/lib/formatters';
 
+// Display quantities without redundant trailing zeros; retain the purchased-unit
+// snapshot and show its KG equivalent when the units differ.
+function formatPurchaseParticulars(goods, weightKg) {
+  const qty = D(goods.entryQty ?? goods.qty ?? 0).toFixed();
+  const unit = goods.entryUnit || 'KG';
+  const weight = D(weightKg).toFixed();
+  const isKg = unit.trim().toUpperCase() === 'KG' && D(qty).eq(weight);
+  return `${goods.commodity} — ${qty} ${unit}${isKg ? '' : ` (${weight} KG)`}`;
+}
+
 export function ViewTripPage() {
   const { tripId } = useParams();
   const navigate = useNavigate();
@@ -62,6 +72,7 @@ export function ViewTripPage() {
   }
 
   const totals = trip.totals;
+  const purchasedWeightKg = sumBy(trip.goods || [], (g) => calcPurchaseLine(g).weightKg).toFixed();
   const pendingBardana = getPendingBardanaQty(trip.id, trip.issues);
   const closable = canCloseTrip(trip, trip.issues);
   const isClosed = trip.status === 'Closed';
@@ -77,7 +88,7 @@ export function ViewTripPage() {
       category: 'Supplier',
       party: g.supplier || 'Cash Supplier',
       anonymous: Boolean(g.anonymous),
-      particulars: `${g.commodity} · ${g.entryQty ?? g.qty} ${g.entryUnit || 'KG'} (${calc.weightKg} KG)`,
+      particulars: formatPurchaseParticulars(g, calc.weightKg),
       amount: calc.purchaseAmount,
       paid: toFixed2(paid),
       due: toFixed2(due),
@@ -91,7 +102,7 @@ export function ViewTripPage() {
         category: 'Broker',
         party: g.broker || 'Broker',
         anonymous: false,
-        particulars: `Brokerage · ${calc.weightKg} KG × ${g.brokerageRatePerKg}`,
+        particulars: `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed()}`,
         amount: calc.brokerageAmount,
         paid: toFixed2(bpaid),
         due: toFixed2(bdue),
@@ -357,12 +368,16 @@ export function ViewTripPage() {
             <div className="font-semibold">{trip.storeName || '—'}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--erp-muted)]">Registered measurement / quantity</div>
-            <div className="font-semibold">{trip.registered_load ? `${trip.registered_load.quantity} × ${trip.registered_load.unitName}` : '—'}</div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Purchased Commodity Weight</div>
+            <div className="font-semibold">{purchasedWeightKg} KG</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--erp-muted)]">Dispatched measurement / quantity</div>
-            <div className="font-semibold">{trip.dispatch_load ? `${trip.dispatch_load.quantity} × ${trip.dispatch_load.unitName}` : '—'}</div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Registered Load</div>
+            <div className="font-semibold">{trip.registered_load ? `${D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : '—'}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
+            <div className="font-semibold">{trip.dispatch_load ? `${D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : '—'}</div>
           </div>
         </div>
       </SectionPanel>
