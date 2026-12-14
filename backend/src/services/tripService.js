@@ -6,6 +6,7 @@ import { postJournalEntry, resolveSystemAccounts } from './accountingService.js'
 import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
 import { resolveTripLoad } from './tripLoad.js';
+import { resolveTripPurchaseInput } from './tripPurchaseInput.mjs';
 import { enrichTripRead } from './tripReadModel.js';
 import { getCashBankBalance } from './financeService.js';
 import { isValidIsoDate, todayKarachi } from '../utils/dates.js';
@@ -192,6 +193,13 @@ async function postTripCostLines(client, {
         const unit = unitRes.rows[0];
         if (!unit.kg_per_unit || D(unit.kg_per_unit).lte(0)) throw new ValidationError('Unit must have a positive KG factor');
         const kgPerUnit = unit.kg_per_unit;
+        let purchaseInput;
+        try {
+            purchaseInput = resolveTripPurchaseInput(g, kgPerUnit);
+        } catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+            throw new ValidationError(error.message);
+        }
         const supplierName = g.supplierId ? await partyName(client, g.supplierId, 'Supplier') : 'Cash Purchase';
 
         const lineDoc = await createBusinessDocument(client, {
@@ -209,8 +217,8 @@ async function postTripCostLines(client, {
 
         const lineRes = await client.query(
             `INSERT INTO public.trip_purchase_lines
-                (document_id, trip_id, line_number, supplier_party_id, supplier_name_snapshot, commodity, variety, unit_id, unit_label_snapshot, entry_qty, kg_per_unit, entry_rate, supplier_bill_ref)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                (document_id, trip_id, line_number, supplier_party_id, supplier_name_snapshot, commodity, variety, unit_id, unit_label_snapshot, entry_qty, kg_per_unit, entry_rate, supplier_bill_ref, input_weight_kg)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
              RETURNING weight_kg, purchase_amount`,
             [
                 lineDoc.id,
@@ -222,15 +230,19 @@ async function postTripCostLines(client, {
                 g.variety || '',
                 unit.id,
                 unit.name,
-                g.entryQty,
+                purchaseInput.entryQty,
                 kgPerUnit,
-                g.entryRate,
-                g.supplierBillRef || ''
+                purchaseInput.entryRate,
+                g.supplierBillRef || '',
+                purchaseInput.inputWeightKg
             ]
         );
 
         const purchaseAmt = D(lineRes.rows[0].purchase_amount);
         const weightKg = lineRes.rows[0].weight_kg;
+        if (purchaseInput.inputWeightKg !== null && (
+            !purchaseAmt.eq(purchaseInput.expectedAmount) || !D(weightKg).eq(purchaseInput.inputWeightKg)
+        )) throw new Error('Purchase weight/amount parity failed; transaction must roll back');
 
         const initialPaid = D(g.paidAmount ?? (g.supplierId ? 0 : purchaseAmt));
         if (initialPaid.lt(0) || initialPaid.gt(purchaseAmt) || (!g.supplierId && !initialPaid.eq(purchaseAmt))) throw new ValidationError('Invalid supplier payment amount');

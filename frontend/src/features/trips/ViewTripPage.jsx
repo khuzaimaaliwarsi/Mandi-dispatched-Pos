@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { D, sub, sumBy, toFixed2 } from '@/domain/money';
+import { formatOperationalQuantity, formatPostedRate, hasWeightInput } from '@/domain/purchaseByWeight.mjs';
 import { calcPurchaseLine, canCloseTrip, canStartTrip, getPendingBardanaQty } from '@/domain/trips';
 import { todayKarachi, formatKarachiDateTime } from '@/domain/dates';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -22,10 +23,11 @@ import { formatPkr } from '@/lib/formatters';
 // Display quantities without redundant trailing zeros; retain the purchased-unit
 // snapshot and show its KG equivalent when the units differ.
 function formatPurchaseParticulars(goods, weightKg) {
-  const qty = D(goods.entryQty ?? goods.qty ?? 0).toFixed();
+  const exactQty = D(goods.entryQty ?? goods.qty ?? 0).toFixed();
+  const qty = hasWeightInput(goods) ? formatOperationalQuantity(exactQty) : exactQty;
   const unit = goods.entryUnit || 'KG';
   const weight = D(weightKg).toFixed();
-  const isKg = unit.trim().toUpperCase() === 'KG' && D(qty).eq(weight);
+  const isKg = unit.trim().toUpperCase() === 'KG' && D(exactQty).eq(weight);
   return `${goods.commodity} — ${qty} ${unit}${isKg ? '' : ` (${weight} KG)`}`;
 }
 
@@ -102,7 +104,7 @@ export function ViewTripPage() {
         category: 'Broker',
         party: g.broker || 'Broker',
         anonymous: false,
-        particulars: `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed()}`,
+        particulars: `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${formatPostedRate(D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed())}`,
         amount: calc.brokerageAmount,
         paid: toFixed2(bpaid),
         due: toFixed2(bdue),
@@ -373,11 +375,11 @@ export function ViewTripPage() {
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Registered Load</div>
-            <div className="font-semibold">{trip.registered_load ? `${D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : '—'}</div>
+            <div className="font-semibold" title={trip.registered_load ? D(trip.registered_load.quantity).toFixed() : undefined}>{trip.registered_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.registered_load.quantity).toFixed()) : D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
-            <div className="font-semibold">{trip.dispatch_load ? `${D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : '—'}</div>
+            <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : '—'}</div>
           </div>
         </div>
       </SectionPanel>

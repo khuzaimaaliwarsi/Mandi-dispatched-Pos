@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
@@ -6,6 +6,7 @@ import { erpService } from '@/services';
 import { buildTripCreatePayload } from '@/services/api/tripCreatePayload';
 import { D, add, mul, round2, sub, sumBy, toFixed2 } from '@/domain/money';
 import { calcPurchaseLine } from '@/domain/trips';
+import { compactPurchaseDecimal, formatOperationalQuantity, formatPostedRate, hasWeightInput, resolveWeightPreview, suggestTripLoad, validPurchaseDecimal } from '@/domain/purchaseByWeight.mjs';
 import { allocateFromLots } from '@/domain/inventory';
 import { todayKarachi } from '@/domain/dates';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -50,7 +51,7 @@ function createEmptyGoodLine(defaultUnit = { name: 'KG', kgPerUnit: 1 }) {
     variety: '',
     entryUnit: defaultUnit.name,
     kgPerUnit: defaultUnit.kgPerUnit,
-    entryQty: '',
+    inputWeightKg: '',
     entryRate: '',
     payMode: 'unpaid',
     paidAmount: '0.00',
@@ -241,6 +242,17 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   });
 
   const [draft, setDraft] = useState(initialDraft);
+  // Only suggest a load for new trips. Do not overwrite manually entered or historical loads.
+  useEffect(() => {
+    if (isEdit || stepIndex < 2 || draft.loadManuallyEdited) return;
+    const suggestion = suggestTripLoad(draft.goods, units);
+    const unitId = suggestion?.unitId || '';
+    const quantity = suggestion?.quantity || '';
+    setDraft(prev => {
+      if (prev.loadManuallyEdited || (prev.loadUnitId === unitId && prev.loadQuantity === quantity)) return prev;
+      return { ...prev, loadUnitId: unitId, loadQuantity: quantity };
+    });
+  }, [isEdit, stepIndex, draft.goods, draft.loadManuallyEdited, units]);
   const canEditLoad = !isEdit || ['Open', 'At Store'].includes(existingTrip.status);
   const loadChanged = !isEdit || draft.loadUnitId !== (existingTrip.registered_load?.unitId || '') || draft.loadQuantity !== (existingTrip.registered_load?.quantity || '');
   const [additionDate, setAdditionDate] = useState(() => todayKarachi());
@@ -285,7 +297,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
     for (const g of draft.goods) {
       if (isEdit && g.id) continue;
-      const qty = Number(g.entryQty || 0);
+      const qty = Number((hasWeightInput(g) ? g.inputWeightKg : g.entryQty) || 0);
       const rate = Number(g.entryRate || 0);
       if (qty > 0 && rate >= 0) {
         const calc = calcPurchaseLine(g);
@@ -423,7 +435,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       for (let i = 0; i < draft.goods.length; i += 1) {
         const g = draft.goods[i];
         if (isEdit && g.id) continue;
-        const qty = Number(g.entryQty);
+        const qty = Number(hasWeightInput(g) ? g.inputWeightKg : g.entryQty);
         const rate = Number(g.entryRate);
         if (
           !String(g.commodity || '').trim() ||
@@ -432,8 +444,19 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
           !Number.isFinite(rate) ||
           rate < 0
         ) {
-          setErrorMsg(`Line #${i + 1}: Enter commodity name, positive quantity, and valid rate.`);
+          setErrorMsg(`Line #${i + 1}: Enter commodity name, positive purchased weight, and valid rate.`);
           return false;
+        }
+        if (hasWeightInput(g)) {
+          const unit = units.find((u) => u.name === g.entryUnit && u.active !== false);
+          if (!unit || !D(unit.kgPerUnit).eq(g.kgPerUnit)) {
+            setErrorMsg(`Line #${i + 1}: Select a valid measurement unit with the current KG factor.`);
+            return false;
+          }
+          try { resolveWeightPreview({...g, brokerageRatePerKg: '0'}); } catch (err) {
+            setErrorMsg(`Line #${i + 1}: ${err.message}`);
+            return false;
+          }
         }
         const calc = calcPurchaseLine(g);
         const paid = g.payMode === 'full' ? D(calc.purchaseAmount) : round2(g.paidAmount || 0);
@@ -459,9 +482,15 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
         const g = draft.goods[i];
         if (isEdit && g.id) continue;
         const brokRate = Number(g.brokerageRatePerKg || 0);
-        if (!Number.isFinite(brokRate) || brokRate < 0) {
+        if (!Number.isFinite(brokRate) || brokRate < 0 || (hasWeightInput(g) && !validPurchaseDecimal(g.brokerageRatePerKg || '0', true))) {
           setErrorMsg(`Brokerage line #${i + 1}: Enter a non-negative rate per KG.`);
           return false;
+        }
+        if (hasWeightInput(g)) {
+          try { resolveWeightPreview(g); } catch (err) {
+            setErrorMsg(`Brokerage line #${i + 1}: ${err.message}`);
+            return false;
+          }
         }
         const calc = calcPurchaseLine(g);
         if (D(calc.brokerageAmount).gt(0) && !g.brokerId) {
@@ -710,7 +739,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       {stepIndex === 0 && (
         <SectionPanel
           title="01 — Supplier & Commodity Purchase"
-          subtitle="Add commodity purchase lines against this trip. Quantity and unit rate auto-convert to KG."
+          subtitle="Enter total purchased weight in KG and rate per selected unit. Equivalent units and amount are calculated automatically."
           actions={
             <Button
               variant="primary"
@@ -801,6 +830,17 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                     <div>
+                      <Label>{hasWeightInput(g) ? 'Total Weight (KG) *' : 'Quantity (Units)'}</Label>
+                      <Input
+                        type="number"
+                        min="0.000001"
+                        step="0.000001"
+                        value={isEdit && g.id ? compactPurchaseDecimal(hasWeightInput(g) ? g.inputWeightKg : g.entryQty) : (hasWeightInput(g) ? g.inputWeightKg : g.entryQty)}
+                        onChange={(e) => updateGoodLine(idx, hasWeightInput(g) ? { inputWeightKg: e.target.value } : { entryQty: e.target.value })}
+                        placeholder="0"
+                      />
+                    </div>
+                    <div>
                       <Label>Measurement Unit</Label>
                       <Select
                         value={g.entryUnit}
@@ -814,21 +854,10 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                       >
                         {units.map((u) => (
                           <option key={u.id} value={u.name}>
-                            {u.name} ({u.kgPerUnit} KG)
+                            {u.name} ({compactPurchaseDecimal(u.kgPerUnit)} KG)
                           </option>
                         ))}
                       </Select>
-                    </div>
-                    <div>
-                      <Label>Quantity *</Label>
-                      <Input
-                        type="number"
-                        min="0.01"
-                        step="any"
-                        value={g.entryQty}
-                        onChange={(e) => updateGoodLine(idx, { entryQty: e.target.value })}
-                        placeholder="0"
-                      />
                     </div>
                     <div>
                       <Label>Rate / {g.entryUnit} *</Label>
@@ -836,14 +865,15 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         type="number"
                         min="0"
                         step="0.01"
-                        value={g.entryRate}
+                        value={isEdit && g.id ? formatPostedRate(g.entryRate) : g.entryRate}
+                        title={isEdit && g.id ? compactPurchaseDecimal(g.entryRate) : undefined}
                         onChange={(e) => updateGoodLine(idx, { entryRate: e.target.value })}
                         placeholder="0.00"
                       />
                     </div>
                     <div>
-                      <Label>Converted Weight</Label>
-                      <Input value={`${calc.weightKg} KG`} readOnly />
+                      <Label>{hasWeightInput(g) ? 'Equivalent Quantity' : 'Converted Weight'}</Label>
+                      <Input value={hasWeightInput(g) ? D(calc.equivalentUnitsDisplay || 0).toFixed(2) : `${compactPurchaseDecimal(calc.weightKg)} KG`} readOnly />
                     </div>
                     <div>
                       <Label>Purchase Amount (PKR)</Label>
@@ -951,7 +981,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                     {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
                   <div className="flex items-center justify-between">
                     <strong className="text-[13px] text-[var(--erp-ink)]">
-                      Line #{idx + 1}: {g.commodity || 'Commodity'} ({calc.weightKg} KG)
+                      Line #{idx + 1}: {g.commodity || 'Commodity'} ({compactPurchaseDecimal(calc.weightKg)} KG)
                     </strong>
                     <span className="text-[12px] font-semibold text-[var(--erp-primary-hover)]">
                       Brokerage: Rs. {formatPkr(calc.brokerageAmount)}
@@ -976,7 +1006,8 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         type="number"
                         min="0"
                         step="0.01"
-                        value={g.brokerageRatePerKg}
+                        value={isEdit && g.id ? formatPostedRate(g.brokerageRatePerKg) : g.brokerageRatePerKg}
+                        title={isEdit && g.id ? compactPurchaseDecimal(g.brokerageRatePerKg) : undefined}
                         onChange={(e) =>
                           updateGoodLine(idx, { brokerageRatePerKg: e.target.value })
                         }
@@ -1228,7 +1259,8 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
             <TripLoadFields prefix="registered-load" units={units} unitId={draft.loadUnitId} quantity={draft.loadQuantity}
               savedLoad={existingTrip?.registered_load} disabled={!canEditLoad} required={!isEdit}
-              onChange={({ unitId, quantity }) => setDraft(p => ({ ...p, loadUnitId: unitId, loadQuantity: quantity }))} />
+              roundedPreview={!isEdit && !draft.loadManuallyEdited}
+              onChange={({ unitId, quantity }) => setDraft(p => ({ ...p, loadUnitId: unitId, loadQuantity: quantity, loadManuallyEdited: true }))} />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
@@ -1621,7 +1653,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                     <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Registered Load</td>
                     <td className="px-3.5 py-2.5 text-right font-medium">
                       {validTripLoad(draft.loadUnitId, draft.loadQuantity)
-                        ? `${draft.loadQuantity} × ${units.find((unit) => unit.id === draft.loadUnitId)?.name || existingTrip?.registered_load?.unitName || 'Unit'}`
+                        ? `${!isEdit && !draft.loadManuallyEdited ? formatOperationalQuantity(draft.loadQuantity) : draft.loadQuantity} × ${units.find((unit) => unit.id === draft.loadUnitId)?.name || existingTrip?.registered_load?.unitName || 'Unit'}`
                         : '—'}
                     </td>
                   </tr>

@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {suggestTripLoad, compactPurchaseDecimal, formatOperationalQuantity, resolveWeightPreview} from '../src/domain/purchaseByWeight.mjs';
+const units=[{id:'kg',name:'KG',kgPerUnit:'1'},{id:'70',name:'70 KG Bag',kgPerUnit:'70'},{id:'60',name:'60 KG Bag',kgPerUnit:'60'}];
+const line=(w='12000',f='70',r='100')=>({inputWeightKg:w,kgPerUnit:f,entryUnit:f==='1'?'KG':`${f} KG Bag`,entryRate:r});
+test('fractional load stores six decimals, display two, purchase unchanged',()=>{const g=line();const s=suggestTripLoad([g],units);assert.deepEqual(s,{unitId:'70',quantity:'171.428571'});assert.equal(formatOperationalQuantity(s.quantity),'171.43');assert.equal(resolveWeightPreview(g).purchaseAmount,'17142.86');});
+test('exact whole units',()=>assert.deepEqual(suggestTripLoad([line('12000','60')],units),{unitId:'60',quantity:'200'}));
+test('same-unit lines sum KG before conversion',()=>assert.deepEqual(suggestTripLoad([line('6000'),line('6000')],units),{unitId:'70',quantity:'171.428571'}));
+test('mixed units use total KG',()=>assert.deepEqual(suggestTripLoad([line('6000'),line('4000','60')],units),{unitId:'kg',quantity:'10000'}));
+test('incomplete lines never suggest a partial load',()=>{assert.equal(suggestTripLoad([line(),line('')],units),null);assert.equal(suggestTripLoad([],units),null);});
+test('stale or disabled unit rejected',()=>{assert.equal(suggestTripLoad([line()],units.map(u=>u.id==='70'?{...u,kgPerUnit:'71'}:u)),null);assert.equal(suggestTripLoad([line()],units.map(u=>u.id==='70'?{...u,active:false}:u)),null);});
+test('format only, preserves significant input digits',()=>{assert.equal(compactPurchaseDecimal('12000.000000'),'12000');assert.equal(compactPurchaseDecimal('100.000000'),'100');assert.equal(compactPurchaseDecimal('12.123400'),'12.1234');assert.equal(formatOperationalQuantity('0.000001'),'0.000001');assert.equal(formatOperationalQuantity('171.428571'),'171.43');});
+test('mixed units without valid KG master and overflow rejected',()=>{assert.equal(suggestTripLoad([line(),line('1','60')],units.slice(1)),null);assert.equal(suggestTripLoad([line('999999999999','1'),line('999999999999','1')],units),null);});

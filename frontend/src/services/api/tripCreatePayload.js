@@ -1,3 +1,5 @@
+import { hasWeightInput, resolveWeightPreview } from '../../domain/purchaseByWeight.mjs';
+
 // Convert the trip wizard draft to the validated API contract. Never guess identifiers.
 export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
   function accountId(value, paid) {
@@ -28,10 +30,12 @@ export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
     goods: draft.goods.map((g) => {
       const matched = units.filter((u) => u.active !== false && u.name === g.entryUnit);
       if (matched.length !== 1) throw new Error(`Select a valid unit for ${g.commodity}.`);
+      if (hasWeightInput(g)) resolveWeightPreview({...g, kgPerUnit: matched[0].kgPerUnit});
       return {
         supplierId: g.supplierId || null, commodity: g.commodity, variety: g.variety,
         supplierBillRef: g.billRef, unitId: matched[0].id,
-        entryQty: g.entryQty, entryRate: g.entryRate,
+        ...(hasWeightInput(g) ? { inputWeightKg: g.inputWeightKg } : { entryQty: g.entryQty }),
+        entryRate: g.entryRate,
         paidAmount: g.paidAmount, cashBankAccountId: accountId(g.paymentAccount, g.paidAmount),
         brokerId: g.brokerId || null, brokerageRatePerKg: g.brokerageRatePerKg,
         brokerPaidAmount: g.brokerPaidAmount,

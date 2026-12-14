@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { formatOperationalQuantity } from '@/domain/purchaseByWeight.mjs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -6,7 +8,9 @@ export function validTripLoad(unitId, quantity) {
   return Boolean(unitId) && /^\d{1,12}(?:\.\d{1,6})?$/.test(String(quantity).trim()) && Number(quantity) > 0;
 }
 
-export function TripLoadFields({ prefix, units, unitId, quantity, onChange, disabled = false, savedLoad, required = true }) {
+export function TripLoadFields({ prefix, units, unitId, quantity, onChange, disabled = false, savedLoad, required = true, roundedPreview = false }) {
+  const [quantityFocused, setQuantityFocused] = useState(false);
+  const displayedQuantity = roundedPreview && !quantityFocused ? formatOperationalQuantity(quantity) : quantity;
   const missingSavedUnit = savedLoad?.unitId === unitId && !units.some((u) => u.id === unitId);
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -20,7 +24,13 @@ export function TripLoadFields({ prefix, units, unitId, quantity, onChange, disa
       </div>
       <div>
         <Label htmlFor={`${prefix}-qty`}>Quantity{required ? ' *' : ''}</Label>
-        <Input id={`${prefix}-qty`} type="number" min="0.000001" step="any" value={quantity} disabled={disabled} onChange={(e) => onChange({ unitId, quantity: e.target.value })} placeholder="0" />
+        <Input id={`${prefix}-qty`} type="number" min="0.000001" step="any" value={displayedQuantity} disabled={disabled}
+          onFocus={() => setQuantityFocused(true)} onBlur={() => setQuantityFocused(false)}
+          title={roundedPreview && quantity ? `Auto-filled from purchase: ${quantity}` : undefined}
+          onChange={(e) => onChange({ unitId, quantity: e.target.value })} placeholder="0" />
+        {roundedPreview && quantity && displayedQuantity !== quantity && (
+          <p className="mt-1 text-[11px] text-[var(--erp-muted)]">Auto-filled from purchased weight. Click to edit.</p>
+        )}
       </div>
     </div>
   );
