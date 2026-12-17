@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
 import { sumBy, toFixed2 } from '@/domain/money';
 import { canStartTrip } from '@/domain/trips';
+import { getTripListLoad } from '@/domain/tripListLoad.mjs';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
 import { FilterBar } from '@/components/shared/FilterBar';
@@ -77,6 +78,20 @@ export function TripsListPage() {
     },
     { accessorKey: 'truck', header: 'Truck', meta: { nowrap: true } },
     { accessorKey: 'date', header: 'Registered' },
+    {
+      id: 'loadedQty',
+      header: 'Loaded Qty',
+      meta: { nowrap: true },
+      cell: ({ row }) => {
+        const load = getTripListLoad(row.original);
+        if (!load) return '—';
+        return (
+          <div title={`${load.exactQuantity} × ${load.unitName}`}>
+            <div className="font-medium">{load.text}</div>
+          </div>
+        );
+      },
+    },
     {
       id: 'routeLocation',
       header: 'Route / Position',

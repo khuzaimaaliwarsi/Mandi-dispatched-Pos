@@ -57,6 +57,7 @@ export const createTripSchema = z.object({
             brokerId: z.string().uuid().nullable().optional(),
             brokerName: z.string().optional(),
             brokerageRatePerKg: z.union([z.string(), z.number()]).optional(),
+            brokerageManualAmount: z.union([z.string(), z.number()]).nullable().optional(),
             brokerPaidAmount: z.union([z.string(), z.number()]).optional(),
             brokerCashBankAccountId: z.string().uuid().nullable().optional()
         })

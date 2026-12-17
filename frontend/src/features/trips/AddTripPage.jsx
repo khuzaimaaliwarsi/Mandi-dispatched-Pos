@@ -6,6 +6,7 @@ import { erpService } from '@/services';
 import { buildTripCreatePayload } from '@/services/api/tripCreatePayload';
 import { D, add, mul, round2, sub, sumBy, toFixed2 } from '@/domain/money';
 import { calcPurchaseLine } from '@/domain/trips';
+import { brokerageModePatch, isManualBrokerage, resolveBrokeragePreview } from '@/domain/tripBrokerage.mjs';
 import { compactPurchaseDecimal, formatOperationalQuantity, formatPostedRate, hasWeightInput, resolveWeightPreview, suggestTripLoad, validPurchaseDecimal } from '@/domain/purchaseByWeight.mjs';
 import { allocateFromLots } from '@/domain/inventory';
 import { todayKarachi } from '@/domain/dates';
@@ -57,6 +58,8 @@ function createEmptyGoodLine(defaultUnit = { name: 'KG', kgPerUnit: 1 }) {
     paidAmount: '0.00',
     paymentAccount: '',
     brokerId: '',
+    brokerageMethod: 'PER_KG',
+    brokerageManualAmount: null,
     brokerageRatePerKg: '0',
     brokerPayMode: 'unpaid',
     brokerPaidAmount: '0.00',
@@ -481,18 +484,13 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       for (let i = 0; i < draft.goods.length; i += 1) {
         const g = draft.goods[i];
         if (isEdit && g.id) continue;
-        const brokRate = Number(g.brokerageRatePerKg || 0);
-        if (!Number.isFinite(brokRate) || brokRate < 0 || (hasWeightInput(g) && !validPurchaseDecimal(g.brokerageRatePerKg || '0', true))) {
-          setErrorMsg(`Brokerage line #${i + 1}: Enter a non-negative rate per KG.`);
+        const calc = calcPurchaseLine(g);
+        try {
+          resolveBrokeragePreview(g, calc.weightKg);
+        } catch (err) {
+          setErrorMsg(`Brokerage line #${i + 1}: ${err.message}`);
           return false;
         }
-        if (hasWeightInput(g)) {
-          try { resolveWeightPreview(g); } catch (err) {
-            setErrorMsg(`Brokerage line #${i + 1}: ${err.message}`);
-            return false;
-          }
-        }
-        const calc = calcPurchaseLine(g);
         if (D(calc.brokerageAmount).gt(0) && !g.brokerId) {
           setErrorMsg(`Brokerage line #${i + 1}: Select a broker when brokerage > 0.`);
           return false;
@@ -959,7 +957,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       {stepIndex === 1 && (
         <SectionPanel
           title="02 — Brokerage"
-          subtitle="Brokerage is calculated per KG independently from supplier payment locks. Zero brokerage is allowed without a broker."
+          subtitle="Enter the agreed commission manually or calculate it per KG. For no brokerage, use Per KG with rate 0."
         >
           <div className="space-y-4">
             {draft.goods.map((g, idx) => {
@@ -988,7 +986,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <div>
                       <Label>
                         Broker {D(calc.brokerageAmount).gt(0) ? '*' : '(optional if 0)'}
@@ -1001,20 +999,44 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                       />
                     </div>
                     <div>
-                      <Label>Brokerage / KG (PKR)</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={isEdit && g.id ? formatPostedRate(g.brokerageRatePerKg) : g.brokerageRatePerKg}
-                        title={isEdit && g.id ? compactPurchaseDecimal(g.brokerageRatePerKg) : undefined}
-                        onChange={(e) =>
-                          updateGoodLine(idx, { brokerageRatePerKg: e.target.value })
-                        }
-                      />
+                      <Label>Brokerage Method</Label>
+                      <Select
+                        value={isManualBrokerage(g) ? 'MANUAL' : 'PER_KG'}
+                        onChange={(e) => updateGoodLine(idx, brokerageModePatch(e.target.value))}
+                      >
+                        <option value="PER_KG">Per KG</option>
+                        <option value="MANUAL">Manual Amount</option>
+                      </Select>
                     </div>
                     <div>
-                      <Label>Calculated Brokerage (PKR)</Label>
+                      {isManualBrokerage(g) ? (
+                        <>
+                          <Label>Commission Amount (PKR)</Label>
+                          <Input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={g.brokerageManualAmount ?? ''}
+                            placeholder="Enter total commission"
+                            onChange={(e) => updateGoodLine(idx, { brokerageManualAmount: e.target.value })}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Label>Brokerage / KG (PKR)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            step="0.000001"
+                            value={isEdit && g.id ? formatPostedRate(g.brokerageRatePerKg) : g.brokerageRatePerKg}
+                            title={isEdit && g.id ? compactPurchaseDecimal(g.brokerageRatePerKg) : undefined}
+                            onChange={(e) => updateGoodLine(idx, { brokerageRatePerKg: e.target.value })}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <div>
+                      <Label>Total Brokerage (PKR)</Label>
                       <Input value={formatPkr(calc.brokerageAmount)} readOnly />
                     </div>
                   </div>

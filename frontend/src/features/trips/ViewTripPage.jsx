@@ -5,6 +5,7 @@ import { erpService } from '@/services';
 import { D, sub, sumBy, toFixed2 } from '@/domain/money';
 import { formatOperationalQuantity, formatPostedRate, hasWeightInput } from '@/domain/purchaseByWeight.mjs';
 import { calcPurchaseLine, canCloseTrip, canStartTrip, getPendingBardanaQty } from '@/domain/trips';
+import { isManualBrokerage } from '@/domain/tripBrokerage.mjs';
 import { todayKarachi, formatKarachiDateTime } from '@/domain/dates';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
@@ -104,7 +105,7 @@ export function ViewTripPage() {
         category: 'Broker',
         party: g.broker || 'Broker',
         anonymous: false,
-        particulars: `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${formatPostedRate(D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed())}`,
+        particulars: isManualBrokerage(g) ? 'Brokerage · Manual Amount' : `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${formatPostedRate(D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed())}`,
         amount: calc.brokerageAmount,
         paid: toFixed2(bpaid),
         due: toFixed2(bdue),

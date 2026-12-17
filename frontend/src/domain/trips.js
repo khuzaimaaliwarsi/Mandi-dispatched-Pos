@@ -1,5 +1,6 @@
 import { D, add, div, mul, round2, round6, sub, sumBy, toFixed2 } from './money';
 import { hasWeightInput, resolveWeightPreview, validPurchaseDecimal } from './purchaseByWeight.mjs';
+import { previewBrokerageAmount } from './tripBrokerage.mjs';
 
 export const TRIP_STATUSES = ['Open', 'At Store', 'Dispatched', 'Arrived', 'Closed'];
 
@@ -8,15 +9,9 @@ export function calcPurchaseLine(line) {
     // A draft can be temporarily incomplete while typing; validation blocks saving it.
     const weightKg = validPurchaseDecimal(line.inputWeightKg) ? D(line.inputWeightKg).toFixed() : '0';
     const rate = validPurchaseDecimal(line.entryRate, true) ? line.entryRate : '0';
-    const broker = validPurchaseDecimal(line.brokerageRatePerKg ?? '0', true) ? line.brokerageRatePerKg ?? '0' : '0';
+    const brokerageAmount = previewBrokerageAmount(line, weightKg);
     try {
       const result = resolveWeightPreview({...line, entryRate: rate, brokerageRatePerKg: '0'});
-      let brokerageAmount = '0.00';
-      try {
-        brokerageAmount = resolveWeightPreview({...line, entryRate: rate, brokerageRatePerKg: broker}).brokerageAmount;
-      } catch (error) {
-        if (!(error instanceof RangeError)) throw error;
-      }
       return {
         weightKg,
         equivalentUnitsDisplay: result.equivalentUnitsDisplay,
@@ -26,24 +21,23 @@ export function calcPurchaseLine(line) {
       };
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
-      return {weightKg, equivalentUnitsDisplay: '0', purchaseAmount: '0.00', equivalentRatePerKg: '0', brokerageAmount: '0.00'};
+      return {weightKg, equivalentUnitsDisplay: '0', purchaseAmount: '0.00', equivalentRatePerKg: '0', brokerageAmount};
     }
   }
   const entryQty = D(line.entryQty ?? line.qty ?? 0);
   const kgPerUnit = D(line.kgPerUnit ?? 1);
   const entryRate = D(line.entryRate ?? line.rate ?? 0);
-  const brokerageRatePerKg = D(line.brokerageRatePerKg ?? line.brokerRate ?? 0);
 
   const weightKg = round6(mul(entryQty, kgPerUnit));
   const purchaseAmount = round2(mul(entryQty, entryRate));
   const equivalentRatePerKg = kgPerUnit.gt(0) ? round6(div(entryRate, kgPerUnit)) : D(0);
-  const brokerageAmount = round2(mul(weightKg, brokerageRatePerKg));
+  const brokerageAmount = previewBrokerageAmount(line, weightKg.toFixed());
 
   return {
     weightKg: weightKg.toString(),
     purchaseAmount: toFixed2(purchaseAmount),
     equivalentRatePerKg: equivalentRatePerKg.toString(),
-    brokerageAmount: toFixed2(brokerageAmount),
+    brokerageAmount,
   };
 }
 

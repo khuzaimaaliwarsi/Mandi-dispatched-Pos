@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resolveTripBrokerageInput as resolve } from '../src/services/tripBrokerageInput.mjs';
+const brokerId = 'broker';
+const manual = (amount, extra = {}) => ({brokerId, brokerageManualAmount: amount, ...extra});
+const perKg = rate => ({brokerId, brokerageRatePerKg: rate});
+test('legacy rate unchanged', () => assert.deepEqual(resolve(perKg('2'), '12000'), {ratePerKg:'2',manualAmount:null,expectedAmount:'24000.00'}));
+test('legacy zero rate or absent brokerage makes no posting', () => { assert.equal(resolve({}, '12000'), null); assert.equal(resolve(perKg('0.000000'), '12000'), null); });
+test('manual ignores purchase weight and normalizes amount', () => { for (const weight of ['12000','10000','12500']) assert.deepEqual(resolve(manual('3500'),weight), {ratePerKg:'0',manualAmount:'3500.00',expectedAmount:'3500.00'}); });
+test('manual fractional currency exact', () => assert.equal(resolve(manual('416.67'), '12500').expectedAmount, '416.67'));
+test('manual minimum 0.01 and zero rate accepted', () => assert.equal(resolve(manual('0.01',{brokerageRatePerKg:'0.000000'}),'1').expectedAmount,'0.01'));
+test('legacy half-up amount', () => assert.equal(resolve(perKg('0.005'),'1').expectedAmount,'0.01'));
+test('legacy null manual remains per KG', () => assert.equal(resolve({...perKg('2'),brokerageManualAmount:null},'12000').expectedAmount,'24000.00'));
+test('reject invalid manual amounts', () => { for (const amount of ['0','-1','', '0.001','Infinity','10000000000000000','1e3']) assert.throws(()=>resolve(manual(amount),'12000'),RangeError); });
+test('reject conflicting manual and rate', () => assert.throws(()=>resolve(manual('3500',{brokerageRatePerKg:'2'}),'12000'),RangeError));
+test('reject missing broker in either mode', () => { assert.throws(()=>resolve({brokerageManualAmount:'3500'},'12000'),RangeError); assert.throws(()=>resolve({brokerageRatePerKg:'2'},'12000'),RangeError); });
+test('reject invalid rate precision and range', () => { for (const rate of ['-1','0.0000001','1000000000000','NaN']) assert.throws(()=>resolve(perKg(rate),'12000'),RangeError); });
+test('reject rounded zero or overflow total', () => { assert.throws(()=>resolve(perKg('0.000001'),'1'),RangeError); assert.throws(()=>resolve(perKg('999999999999'),'999999999999'),RangeError); });

@@ -7,6 +7,7 @@ import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
 import { resolveTripLoad } from './tripLoad.js';
 import { resolveTripPurchaseInput } from './tripPurchaseInput.mjs';
+import { resolveTripBrokerageInput } from './tripBrokerageInput.mjs';
 import { enrichTripRead } from './tripReadModel.js';
 import { getCashBankBalance } from './financeService.js';
 import { isValidIsoDate, todayKarachi } from '../utils/dates.js';
@@ -291,8 +292,14 @@ async function postTripCostLines(client, {
             }
         }
 
-        if (D(g.brokerageRatePerKg || 0).lt(0) || (!g.brokerId && D(g.brokerageRatePerKg || 0).gt(0))) throw new ValidationError('Invalid brokerage or missing broker');
-        if (g.brokerId && D(g.brokerageRatePerKg || 0).gt(0)) {
+        let brokerageInput;
+        try {
+            brokerageInput = resolveTripBrokerageInput(g, weightKg);
+        } catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+            throw new ValidationError(error.message);
+        }
+        if (brokerageInput) {
             const brokerName = await partyName(client, g.brokerId, 'Broker');
             const brkDoc = await createBusinessDocument(client, {
                 kind: 'TRIP_BROKERAGE',
@@ -307,12 +314,13 @@ async function postTripCostLines(client, {
                 eventKey: `trip:broker:${brkDoc.id}`
             });
             const brkRes = await client.query(
-                `INSERT INTO public.trip_brokerage (document_id, purchase_line_id, broker_party_id, broker_name_snapshot, rate_per_kg, weight_kg)
-                 VALUES ($1, $2, $3, $4, $5, $6)
+                `INSERT INTO public.trip_brokerage (document_id, purchase_line_id, broker_party_id, broker_name_snapshot, rate_per_kg, weight_kg, manual_amount)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  RETURNING amount`,
-                [brkDoc.id, lineDoc.id, g.brokerId, brokerName, g.brokerageRatePerKg, weightKg]
+                [brkDoc.id, lineDoc.id, g.brokerId, brokerName, brokerageInput.ratePerKg, weightKg, brokerageInput.manualAmount]
             );
             const brkAmt = D(brkRes.rows[0].amount);
+            if (!brkAmt.eq(brokerageInput.expectedAmount)) throw new Error('Brokerage amount parity failed; transaction must roll back');
             totalWip = add(totalWip, brkAmt);
             const brkOb = await client.query(
                 `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)

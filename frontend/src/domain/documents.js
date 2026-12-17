@@ -4,6 +4,7 @@ import { formatDisplayRef, resolveInternalRef } from './references';
 import { extractObligations } from './accounting';
 import { getObligationDue } from './settlements';
 import { calcPurchaseLine, calcTripTotals } from './trips';
+import { isManualBrokerage } from './tripBrokerage.mjs';
 import { formatPkr } from '@/lib/formatters';
 
 function getProfile(state) {
@@ -41,9 +42,9 @@ function buildTripDocument(trip, state) {
     });
     if (D(calc.brokerageAmount).gt(0)) {
       items.push({
-        name: `Brokerage — ${g.broker || 'Broker'}`,
-        qty: `${calc.weightKg} KG`,
-        rate: formatPkr(g.brokerageRatePerKg || 0),
+        name: `Brokerage${isManualBrokerage(g) ? ' (Manual Amount)' : ''} — ${g.broker || 'Broker'}`,
+        qty: isManualBrokerage(g) ? '1' : `${calc.weightKg} KG`,
+        rate: formatPkr(isManualBrokerage(g) ? calc.brokerageAmount : g.brokerageRatePerKg || 0),
         discount: '0.00',
         total: formatPkr(calc.brokerageAmount),
       });

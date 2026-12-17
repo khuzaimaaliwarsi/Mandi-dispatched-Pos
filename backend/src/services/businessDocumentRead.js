@@ -87,6 +87,54 @@ export async function readBusinessDocument(db, ref, { readInvoice } = {}) {
     if(!x) throw new NotFoundError('Sale void source not found');
     return {...doc,title:'Sale Void / Refund',status:'Posted',metadata:[...doc.metadata,pair('Original reference',x.original_ref),pair('Refund voucher',x.refund_ref),pair('Cash / Bank',x.account)],details:[pair('Reason',x.reason)],summary:[total('Original net',x.original_net),total('Refund paid',x.actual_refund,true),total('Receivable cancelled',x.cancelled_due)]};
   }
+  if(h.kind==='TRIP_BROKERAGE') {
+    // Brokerage has its own obligation but its original journal is sealed against the parent trip.
+    // Read the persisted amount and bill-wise allocations, not the current master rate or party total.
+    const b=await one(`SELECT b.broker_name_snapshot,b.manual_amount,b.rate_per_kg,b.weight_kg,b.amount,
+      g.commodity,t.display_code AS trip_ref,o.id AS obligation_id,
+      p.paid::numeric(18,2) AS paid,c.credits::numeric(18,2) AS credits,
+      (o.original_amount-p.paid-c.credits)::numeric(18,2) AS outstanding
+      FROM public.trip_brokerage b
+      JOIN public.trip_purchase_lines g ON g.document_id=b.purchase_line_id
+      JOIN public.business_documents t ON t.id=g.trip_id
+      JOIN public.obligations o ON o.source_document_id=b.document_id AND o.party_id=b.broker_party_id
+        AND o.trip_id=g.trip_id AND o.direction='AP' AND o.obligation_kind='BROKERAGE'
+        AND o.original_amount=b.amount
+      CROSS JOIN LATERAL (SELECT COALESCE(SUM(CASE WHEN a.allocation_kind='SETTLEMENT' THEN a.amount WHEN a.allocation_kind='REVERSAL' THEN -a.amount ELSE 0 END),0) AS paid
+        FROM public.voucher_allocations a WHERE a.obligation_id=o.id) p
+      CROSS JOIN LATERAL (SELECT COALESCE(SUM(CASE WHEN c.reversal_of_credit_id IS NULL THEN c.amount ELSE -c.amount END),0) AS credits
+        FROM public.obligation_credits c WHERE c.obligation_id=o.id) c
+      WHERE b.document_id=$1`,id);
+    if(!b) throw new NotFoundError('Brokerage source or matching obligation not found');
+    // The posting engine inserts WIP debit immediately before its matching AP credit.
+    // Verify the original sealed pair using the exact obligation, trip, amount and account keys.
+    const postings=await rows(`SELECT e.effective_date::text AS date, d.display_code AS journal_ref,
+      wa.code AS wip_code,wa.name AS wip_name,w.debit AS wip_debit,w.credit AS wip_credit,
+      aa.code AS ap_code,aa.name AS ap_name,a.debit AS ap_debit,a.credit AS ap_credit
+      FROM public.obligations o
+      JOIN public.journal_lines a ON a.obligation_id=o.id AND a.trip_id=o.trip_id AND a.party_id=o.party_id
+        AND a.credit=o.original_amount AND a.debit=0
+      JOIN public.chart_accounts aa ON aa.id=a.chart_account_id AND aa.system_key='AP'
+      JOIN public.journal_entries j ON j.id=a.journal_entry_id AND j.sealed AND j.entry_kind='TRIP_WIP' AND j.reversal_of_entry_id IS NULL
+      JOIN public.posting_events e ON e.id=j.posting_event_id AND e.document_id=o.trip_id
+        AND e.event_kind IN ('TRIP_REGISTER','TRIP_COST_ADDITION')
+      JOIN public.business_documents d ON d.id=e.document_id
+      JOIN public.journal_lines w ON w.journal_entry_id=j.id AND w.line_number=a.line_number-1
+        AND w.trip_id=o.trip_id AND w.obligation_id IS NULL AND w.debit=a.credit AND w.credit=0
+        AND w.narration=a.narration
+      JOIN public.chart_accounts wa ON wa.id=w.chart_account_id AND wa.system_key='WIP'
+      WHERE o.id=$1`,[b.obligation_id]);
+    const posting=postings.length===1?postings[0]:null;
+    const manual=b.manual_amount!=null;
+    return {...doc,title:'Trip Brokerage — Posting Record',partyName:b.broker_name_snapshot,status:posting?'Posted':'Posting not verified',
+      metadata:[...doc.metadata,pair('Trip reference',b.trip_ref),pair('Brokerage method',manual?'Manual Amount':'Per KG')],
+      details:[pair('Commodity',b.commodity),pair('Purchased weight',`${money(String(b.weight_kg).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''))} KG`),
+        ...(!manual?[pair('Rate per KG',amt(b.rate_per_kg))]:[]),
+        ...(posting?[pair('Original journal reference',posting.journal_ref),
+          pair(`${posting.date} · ${posting.wip_code} ${posting.wip_name}`,`Dr ${amt(posting.wip_debit)} / Cr ${amt(posting.wip_credit)}`),
+          pair(`${posting.date} · ${posting.ap_code} ${posting.ap_name}`,`Dr ${amt(posting.ap_debit)} / Cr ${amt(posting.ap_credit)}`)]:[pair('Original journal','Matching sealed WIP/AP posting not verified')])],
+      summary:[total('Total brokerage',b.amount,true),total('Net paid (current)',b.paid),total('Net credits (current)',b.credits),total('Outstanding (current)',b.outstanding,true)]};
+  }
   // Clearly labelled financial posting record, not a fabricated invoice for other kinds.
   const lines=await rows(`SELECT e.effective_date::text AS date,a.code,a.name,l.debit,l.credit,l.narration
     FROM public.posting_events e JOIN public.journal_entries j ON j.posting_event_id=e.id AND j.sealed

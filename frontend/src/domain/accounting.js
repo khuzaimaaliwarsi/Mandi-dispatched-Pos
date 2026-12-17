@@ -1,6 +1,7 @@
 import { D, add, mul, round2, sub, sumBy, toFixed2 } from './money';
 import { formatDisplayRef } from './references';
 import { calcPurchaseLine, calcTripTotals } from './trips';
+import { isManualBrokerage } from './tripBrokerage.mjs';
 import { getObligationDue } from './settlements';
 
 export function extractBase36Timestamp(ref) {
@@ -154,7 +155,7 @@ export function extractObligations(state) {
           credits: [],
           sourceType: 'Trip',
           tripId: t.id,
-          desc: `Brokerage · ${calc.weightKg} KG`,
+          desc: isManualBrokerage(g) ? 'Brokerage · Manual Amount' : `Brokerage · ${calc.weightKg} KG`,
           recordedAt: g.recordedAt || t.recordedAt || '',
           seq: g.seq ?? t.seq,
         });
