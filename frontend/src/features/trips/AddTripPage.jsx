@@ -672,7 +672,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   const displayTripId = isEdit ? (existingTrip.code || existingTrip.display_code || 'Trip') : nextId || 'TRP-NEW';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-enter-navigation="on">
       <PageHeader
         title={isEdit ? `Edit Trip — ${displayTripId}` : `Add Trip — ${displayTripId}`}
         description="Complete commodity purchase, brokerage, dispatch details, direct expenses, and Bardana usage."
@@ -1717,7 +1717,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
         <div className="flex items-center gap-2">
           {stepIndex < STEPS.length - 1 ? (
-            <Button variant="primary" onClick={goNext}>
+            <Button variant="primary" data-enter-next="" onClick={goNext}>
               Next Step
             </Button>
           ) : (

@@ -7,6 +7,9 @@ import '@fontsource/inter/700.css';
 import '@flaticon/flaticon-uicons/css/regular/rounded.css';
 import '@/styles/index.css';
 import App from '@/app/App';
+import { installEnterNavigation } from '@/lib/enterNavigation.mjs';
+
+installEnterNavigation(document);
 
 try {
   window.localStorage.removeItem('mandi_dispatch_erp_ws_v1');
