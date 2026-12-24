@@ -1336,7 +1336,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
               </p>
             )}
 
-            <RdAllocationFields initialRdId={draft.rdId} value={draft.rdAllocations} disabled={isEdit && Boolean(existingTrip.sales?.length)}
+            <RdAllocationFields units={units} initialRdId={draft.rdId} value={draft.rdAllocations} disabled={isEdit && Boolean(existingTrip.sales?.length)}
               onChange={(rows) => setDraft(p => ({ ...p, rdAllocations: rows, rdId: rows[0]?.rdPartyId || '' }))} />
             {!draft.rdAllocations?.length && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
