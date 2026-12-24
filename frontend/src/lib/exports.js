@@ -195,38 +195,31 @@ function buildWorksheetXml({
   // Row 2: Clear Report Title
   addFullMergedRow(String(title || 'FINANCIAL REPORT').toUpperCase(), 7, 24);
 
-  // Rows 3-5: Compact Corporate Metadata Grid
+  // Compact metadata grid: label, value, label, value on the same row.
+  const metaAreas = [];
   const addMetaPairRow = (lLabel, lVal, rLabel, rVal) => {
     const rowNum = allRows.length + 1;
     const cells = Array.from({ length: colCount }, () => ({ type: 'text', value: '', style: 9 }));
-    if (colCount <= 3) {
-      cells[0] = { type: 'text', value: `${lLabel}:`, style: 8 };
-      cells[1] = {
-        type: 'text',
-        value: `${lVal}${rLabel ? ` · ${rLabel}: ${rVal}` : ''}`,
-        style: 9,
-      };
-      if (colCount === 3) {
-        merges.push(`B${rowNum}:C${rowNum}`);
-      }
+    const putArea = (start, end, value, style) => {
+      cells[start] = { type: 'text', value: String(value ?? ''), style };
+      if (end - start > 1) merges.push(`${colLetter(start)}${rowNum}:${colLetter(end - 1)}${rowNum}`);
+      return { start, end, value: String(value ?? '') };
+    };
+    let areas;
+    if (colCount >= 4) {
+      const split = Math.floor(colCount / 2);
+      areas = [putArea(0, 1, lLabel, 8), putArea(1, split, lVal, 9),
+        putArea(split, split + 1, rLabel, 8), putArea(split + 1, colCount, rVal, 9)];
+    } else if (colCount >= 2) {
+      const split = Math.floor(colCount / 2);
+      areas = [putArea(0, split, `${lLabel}: ${lVal ?? ''}`, 9),
+        putArea(split, colCount, `${rLabel}: ${rVal ?? ''}`, 9)];
     } else {
-      const splitIdx = Math.max(2, Math.floor(colCount / 2));
-      cells[0] = { type: 'text', value: `${lLabel}:`, style: 8 };
-      cells[1] = { type: 'text', value: lVal, style: 9 };
-      if (splitIdx - 1 > 1) {
-        merges.push(`B${rowNum}:${colLetter(splitIdx - 1)}${rowNum}`);
-      }
-      cells[splitIdx] = { type: 'text', value: `${rLabel}:`, style: 8 };
-      if (splitIdx + 1 < colCount) {
-        cells[splitIdx + 1] = { type: 'text', value: rVal, style: 9 };
-        if (colCount - 1 > splitIdx + 1) {
-          merges.push(`${colLetter(splitIdx + 1)}${rowNum}:${lastCol}${rowNum}`);
-        }
-      } else {
-        cells[splitIdx] = { type: 'text', value: `${rLabel}: ${rVal}`, style: 9 };
-      }
+      areas = [putArea(0, 1, `${lLabel}: ${lVal ?? ''}\n${rLabel}: ${rVal ?? ''}`, 9)];
     }
-    allRows.push({ cells, height: 19 });
+    const row = { cells, height: 19 };
+    allRows.push(row);
+    metaAreas.push({ row, areas });
   };
 
   addMetaPairRow('Reporting Period', periodText, 'Applied Filters', filterSummary);
@@ -346,6 +339,22 @@ function buildWorksheetXml({
   if (footnote) {
     allRows.push({ cells: [], height: 8 });
     addFullMergedRow(`Accounting Note: ${footnote}`, 14, 24);
+  }
+
+  // Give label columns enough width without doubling the header spacing.
+  if (colCount >= 4) {
+    colWidths[0] = Math.max(colWidths[0], 20);
+    const split = Math.floor(colCount / 2);
+    colWidths[split] = Math.max(colWidths[split], 20);
+  }
+  const widthAt = (i) => Math.min(42, Math.max(11, colWidths[i] || 11));
+  for (const { row, areas } of metaAreas) {
+    const lines = Math.max(...areas.map(({ start, end, value }) => {
+      const width = Array.from({ length: end - start }, (_, i) => widthAt(start + i)).reduce((a, b) => a + b, 0);
+      return value.split('\n').reduce((n, line) =>
+        n + Math.max(1, Math.ceil(line.length / Math.max(6, width - 3))), 0);
+    }));
+    row.height = Math.min(400, Math.max(19, lines * 13 + 5));
   }
 
   // Clamp final column widths cleanly
