@@ -31,7 +31,7 @@ export function prepareDispatchCosts(expenses, bardana) {
     }
     if (Number(paid) < Number(e.amount) && !e.partyId) throw new Error('Select a party for unpaid or partial expenses.');
     if (Number(paid) > 0 && !e.accountId) throw new Error('Select a cash/bank account for paid expenses.');
-    return { expenseType: e.role === 'Transporter' ? 'Truck Rent' : e.role, ledgerRole: e.role,
+    return { expenseType: e.role === 'Transporter' ? 'Truck Rent' : e.role, ledgerRole: e.role === 'Allahu Akbar' ? 'Other' : e.role,
       partyId: e.partyId || null, amount: e.amount, paidAmount: paid, details: e.details,
       cashBankAccountId: Number(paid) > 0 ? e.accountId : null };
   });

@@ -33,3 +33,8 @@ describe('Bardana store remaining', () => {
     expect(remainingBardanaStock(null, [], 'a')).toBeNull();
   });
 });
+
+it('posts Allahu Akbar as an Other expense with its own type', () => {
+  const result = prepareDispatchCosts([{ ...expense, role: 'Allahu Akbar' }], []);
+  expect(result.expenses[0]).toMatchObject({ expenseType: 'Allahu Akbar', ledgerRole: 'Other' });
+});

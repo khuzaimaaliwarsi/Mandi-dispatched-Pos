@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select';
 
 const roles = [
   ['Labour', 'Labour'], ['Selector', 'Selector'], ['Transporter', 'Truck Rent / Transporter'],
-  ['Direct Vendor', 'Direct Vendor'], ['Other', 'Other Direct Cost'],
+  ['Direct Vendor', 'Direct Vendor'], ['Other', 'Other Direct Cost'], ['Allahu Akbar', 'Allahu Akbar'],
 ];
 const newExpense = () => ({ key: crypto.randomUUID(), role: 'Labour', partyId: '', amount: '', payMode: 'unpaid', paidAmount: '', accountId: '', details: '' });
 const newBardana = () => ({ key: crypto.randomUUID(), itemId: '', quantity: '', usedQty: '0', returnQty: '0' });
@@ -27,7 +27,7 @@ export function StoreDispatchCosts({ date, expenses, setExpenses, bardana, setBa
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><Label>Expense Type</Label><Select value={e.role} onChange={ev => update(setExpenses, e.key, { role: ev.target.value, partyId: '' })}>
             {roles.map(([role, label]) => <option key={role} value={role}>{label}</option>)}</Select></div>
-          <div><Label>Party</Label><PartySelectWithCreate role={e.role} value={e.partyId} onChange={partyId => update(setExpenses, e.key, { partyId })} placeholder="Select party..." /></div>
+          <div><Label>Party</Label><PartySelectWithCreate role={e.role === 'Allahu Akbar' ? 'Other' : e.role} value={e.partyId} onChange={partyId => update(setExpenses, e.key, { partyId })} placeholder="Select party..." /></div>
           <div><Label>Amount (PKR)</Label><Input type="number" min="0.01" step="0.01" value={e.amount} onChange={ev => update(setExpenses, e.key, { amount: ev.target.value })} /></div>
           <div><Label>Payment Status</Label><Select value={e.payMode} onChange={ev => update(setExpenses, e.key, { payMode: ev.target.value })}>
             <option value="unpaid">Unpaid</option><option value="partial">Partial</option><option value="full">Paid in Full</option></Select></div>
