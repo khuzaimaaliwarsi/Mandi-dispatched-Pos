@@ -154,7 +154,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
             </div>
             {!allocations.length && <div><Label htmlFor="store-trip-rd">RD (Destination Selling Party)</Label>
               <PartySelectWithCreate id="store-trip-rd" role="Receiver" value={rdId} onChange={setRdId} placeholder="Select RD (required before Saafi Bikri)..." /></div>}
-            <RdAllocationFields units={units} value={allocations} initialRdId={rdId}
+            <RdAllocationFields value={allocations} initialRdId={rdId}
               onChange={rows => { setAllocations(rows); setRdId(rows[0]?.rdPartyId || ''); }} />
             {allocations.length > 0 && kg && <p className="text-xs text-[var(--erp-muted)]">Allocate exactly {kg.toString()} KG for this truck.</p>}
           </>
