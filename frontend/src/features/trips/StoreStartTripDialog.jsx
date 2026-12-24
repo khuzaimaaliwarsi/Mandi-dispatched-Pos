@@ -12,6 +12,8 @@ import { Select } from '@/components/ui/select';
 import { PartySelectWithCreate } from '@/features/parties/PartySelectWithCreate';
 import { TripLoadFields, validTripLoad } from './TripLoadFields';
 import { RdAllocationFields } from './RdAllocationFields';
+import { StoreDispatchCosts } from './StoreDispatchCosts';
+import { prepareDispatchCosts } from '@/domain/storeDispatchCosts.mjs';
 import { normalizeDriverPhone, isValidDriverPhone } from '@/features/stores/storeDispatchFormUtils';
 
 function dispatchedKgPreview(quantity, unit) {
@@ -36,6 +38,8 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
   const [rdId, setRdId] = useState(trip.rd?.id || trip.rd_party_id || '');
   const [allocations, setAllocations] = useState(() => (trip.rd_allocations || []).map(a => ({ ...a })));
   const [error, setError] = useState('');
+  const [expenses, setExpenses] = useState([]);
+  const [bardana, setBardana] = useState([]);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
 
   const { data: lots = [], isPending: loadingLots, error: lotsError } = useQuery({
@@ -57,6 +61,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
 
   const mutation = useMutation({
     mutationFn: () => erpService.trips.startFromStore(trip.id, {
+      ...prepareDispatchCosts(expenses, bardana),
       receiptId: currentLot.receipt_id,
       dispatchedDate: date,
       dispatchTime: time,
@@ -71,6 +76,8 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
       idempotencyKey,
     }),
     onSuccess: (dispatch) => {
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
       queryClient.invalidateQueries({ queryKey: ['trips'] });
       queryClient.invalidateQueries({ queryKey: ['stores'] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
@@ -107,6 +114,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
       if (!total.eq(kg)) return setError(`RD allocation must total ${kg.toString()} KG for this truck.`);
     }
     if (!isValidDriverPhone(phone)) return setError('Driver phone must be exactly 11 digits or blank.');
+    try { prepareDispatchCosts(expenses, bardana); } catch (err) { return setError(err.message); }
     if (!mutation.isPending) mutation.mutate();
   }
 
@@ -157,6 +165,8 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
             <RdAllocationFields value={allocations} initialRdId={rdId}
               onChange={rows => { setAllocations(rows); setRdId(rows[0]?.rdPartyId || ''); }} />
             {allocations.length > 0 && kg && <p className="text-xs text-[var(--erp-muted)]">Allocate exactly {kg.toString()} KG for this truck.</p>}
+            <StoreDispatchCosts date={date} expenses={expenses} setExpenses={setExpenses}
+              bardana={bardana} setBardana={setBardana} disabled={mutation.isPending} />
           </>
         )}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

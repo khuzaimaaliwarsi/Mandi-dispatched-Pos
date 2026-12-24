@@ -132,6 +132,20 @@ export function SaafiBikriPage() {
     );
   }
 
+  // Store dispatches have a fixed truck weight. Previous sale updates
+  // consume this allowance, including sales posted in earlier sessions.
+  const dispatchedKg = trip.storeDispatch?.dispatchedWeightKg;
+  const soldBefore = (trip.sales || []).reduce((total, sale) => total.plus(sale.soldKg || 0), D(0));
+  const remainingKg = dispatchedKg == null ? null : D(dispatchedKg).minus(soldBefore);
+  const enteredKg = soldKg === '' ? null : Number(soldKg);
+  const exceedsRemaining = remainingKg !== null && enteredKg !== null &&
+    Number.isFinite(enteredKg) && D(soldKg).gt(remainingKg);
+  const quantityError = exceedsRemaining
+    ? `Sold KG cannot exceed remaining ${remainingKg.toFixed()} KG.`
+    : '';
+  const projectedRemainingKg = remainingKg === null ? null
+    : remainingKg.minus(enteredKg !== null && Number.isFinite(enteredKg) && enteredKg > 0 ? D(soldKg) : 0);
+
   const handleSaleSubmit = (receiveAfter) => {
     setErrorMsg('');
     const amtNum = Number(amount);
@@ -150,6 +164,11 @@ export function SaafiBikriPage() {
     }
     if (kgNum !== null && (!Number.isFinite(kgNum) || kgNum <= 0)) {
       setErrorMsg('Sold weight (KG) must be positive if entered.');
+      return;
+    }
+
+    if (quantityError) {
+      setErrorMsg(quantityError);
       return;
     }
 
@@ -377,7 +396,16 @@ export function SaafiBikriPage() {
                   value={soldKg}
                   onChange={(e) => setSoldKg(e.target.value)}
                   placeholder="Optional"
+                  aria-invalid={Boolean(quantityError)}
+                  aria-describedby={remainingKg !== null ? 'saafi-kg-remaining' : undefined}
                 />
+                {remainingKg !== null && (
+                  <p id="saafi-kg-remaining" className="mt-1 text-[12px]">
+                    {quantityError ? `Available: ${remainingKg.toFixed()} KG` :
+                      `Remaining after sale: ${projectedRemainingKg.toFixed()} KG`}
+                  </p>
+                )}
+                {quantityError && <p role="alert" className="text-[12px] text-[var(--erp-danger)]">{quantityError}</p>}
               </div>
               <div>
                 <Label htmlFor="saafi-amount">Sale amount (PKR) *</Label>
@@ -398,13 +426,13 @@ export function SaafiBikriPage() {
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
-              <Button type="submit" variant="default" disabled={appendMutation.isPending}>
+              <Button type="submit" variant="default" disabled={appendMutation.isPending || Boolean(quantityError)}>
                 Save sale — payment pending
               </Button>
               <Button
                 type="button"
                 variant="primary"
-                disabled={appendMutation.isPending}
+                disabled={appendMutation.isPending || Boolean(quantityError)}
                 onClick={() => handleSaleSubmit(true)}
               >
                 Save &amp; receive payment

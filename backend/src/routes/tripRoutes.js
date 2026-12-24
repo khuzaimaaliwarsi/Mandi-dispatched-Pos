@@ -41,6 +41,8 @@ const startStoredTripSchema = z.object({
     tripLoad: tripLoadSchema,
     actualLoadedBags: z.number().int().positive().max(1000000000),
     rdAllocations: rdAllocationsSchema.optional(),
+    expenses: z.lazy(() => createTripSchema.shape.expenses.unwrap().max(200)).optional(),
+    bardanaItems: z.lazy(() => createTripSchema.shape.bardanaItems.unwrap().max(200)).optional(),
     truckRegistration: z.string().trim().min(1).max(40),
     destinationCity: z.string().trim().min(1).max(80),
     driverName: z.string().trim().max(80).optional(),
@@ -206,6 +208,20 @@ export function createTripRouter({ dbPool = pool } = {}) {
                     if (allocations.length) {
                         await client.query('UPDATE public.trips SET rd_allocations=$2::jsonb WHERE document_id=$1',
                             [dispatch.tripId, JSON.stringify(allocations)]);
+                    }
+                    // Post only the new truck's costs, in the same transaction as
+                    // stock dispatch and trip creation. Never repost source costs.
+                    if (payload.expenses?.length || payload.bardanaItems?.length) {
+                        await updateTrip(client, {
+                            tripId: dispatch.tripId,
+                            additions: {
+                                effectiveDate: payload.dispatchedDate,
+                                expenses: payload.expenses || [],
+                                bardanaItems: payload.bardanaItems || [],
+                            },
+                            actorUserId: req.user.id,
+                            requestId: req.requestId,
+                        });
                     }
                     return dispatch;
                 });
