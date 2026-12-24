@@ -75,7 +75,9 @@ export function ViewTripPage() {
   }
 
   const totals = trip.totals;
-  const purchasedWeightKg = sumBy(trip.goods || [], (g) => calcPurchaseLine(g).weightKg).toFixed();
+  const purchasedWeightKg = trip.storeDispatch?.dispatchedWeightKg != null
+    ? D(trip.storeDispatch.dispatchedWeightKg).toFixed()
+    : sumBy(trip.goods || [], (g) => calcPurchaseLine(g).weightKg).toFixed();
   const pendingBardana = getPendingBardanaQty(trip.id, trip.issues);
   const closable = canCloseTrip(trip, trip.issues);
   const isClosed = trip.status === 'Closed';
@@ -112,6 +114,19 @@ export function ViewTripPage() {
       });
     }
   });
+
+  if (trip.storeDispatch) {
+    costRows.push({
+      id: `STORE-${trip.storeDispatch.dispatchId}`,
+      category: 'Store allocation',
+      party: trip.storeDispatch.storeName,
+      anonymous: true,
+      particulars: `${trip.storeDispatch.commodity} / Lot ${trip.storeDispatch.lotNumber || '—'} · From ${trip.storeDispatch.sourceTripCode} · ${D(trip.storeDispatch.dispatchedWeightKg).toFixed()} KG`,
+      amount: toFixed2(D(trip.storeDispatch.allocatedMaterialCost).plus(trip.storeDispatch.allocatedOverheadCost)),
+      paid: '0.00',
+      due: '0.00', // Internal WIP transfer, not a second supplier payable
+    });
+  }
 
   (trip.expenses || []).forEach((ex, idx) => {
     const paid = sumBy(ex.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
@@ -208,7 +223,7 @@ export function ViewTripPage() {
       accessorKey: 'soldKg',
       header: 'Sold KG',
       meta: { numeric: true },
-      cell: ({ row }) => (row.original.soldKg ? `${row.original.soldKg} KG` : '—'),
+      cell: ({ row }) => (row.original.soldKg ? `${D(row.original.soldKg).toFixed()} KG` : '—'),
     },
     {
       accessorKey: 'net',
@@ -276,7 +291,7 @@ export function ViewTripPage() {
             {!isClosed && (
               <Button onClick={() => navigate(`/trips/${trip.id}/edit`)}>Edit trip</Button>
             )}
-            {canStartTrip(trip) && (
+            {canStartTrip(trip) && (trip.status !== 'At Store' || Number(trip.storeAvailableKg) > 0) && (
               <Button variant="primary" onClick={() => setStartOpen(true)}>
                 Start Trip
               </Button>
@@ -330,6 +345,18 @@ export function ViewTripPage() {
         </div>
       )}
 
+      {trip.storeDispatch && (
+        <div className="rounded-[6px] border border-[var(--erp-border)] bg-[#f5f8fc] px-4 py-3 text-[12.5px]">
+          <strong>Store truck dispatch:</strong> {trip.storeDispatch.dispatchCode} · Source purchase{' '}
+          <Button variant="outline" size="sm" onClick={() => navigate(`/trips/${trip.storeDispatch.sourceTripId}`)}>
+            {trip.storeDispatch.sourceTripCode}
+          </Button>{' '}
+          · {trip.storeDispatch.commodity} / Lot {trip.storeDispatch.lotNumber || '—'} ·{' '}
+          {D(trip.storeDispatch.dispatchedWeightKg).toFixed()} KG · <strong>{trip.storeDispatch.actualLoadedBags} actual loaded bags</strong>.
+          Original supplier bill remains on the source purchase; this truck has only an allocated WIP cost.
+        </div>
+      )}
+
       {/* Trip Metadata */}
       <SectionPanel title="Trip information" actions={<StatusLabel status={trip.status} />}>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[12.5px]">
@@ -344,8 +371,10 @@ export function ViewTripPage() {
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--erp-muted)]">RD account</div>
-            <div className="font-semibold">{trip.rd?.name || '—'}</div>
+            <div className="text-[11px] text-[var(--erp-muted)]">RD accounts</div>
+            <div className="font-semibold">{trip.rdAllocations?.length
+              ? trip.rdAllocations.map(a => <div key={a.rdPartyId}>{a.name || 'RD'} · {D(a.quantityKg).toFixed()} KG</div>)
+              : trip.rd?.name || '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Registered date</div>
@@ -371,16 +400,16 @@ export function ViewTripPage() {
             <div className="font-semibold">{trip.storeName || '—'}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--erp-muted)]">Purchased Commodity Weight</div>
+            <div className="text-[11px] text-[var(--erp-muted)]">{trip.storeDispatch ? 'Dispatched Commodity Weight' : 'Purchased Commodity Weight'}</div>
             <div className="font-semibold">{purchasedWeightKg} KG</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Registered Load</div>
-            <div className="font-semibold" title={trip.registered_load ? D(trip.registered_load.quantity).toFixed() : undefined}>{trip.registered_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.registered_load.quantity).toFixed()) : D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : '—'}</div>
+            <div className="font-semibold" title={trip.registered_load ? D(trip.registered_load.quantity).toFixed() : undefined}>{trip.registered_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.registered_load.quantity).toFixed()) : D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
-            <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : '—'}</div>
+            <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
           </div>
         </div>
       </SectionPanel>
@@ -408,6 +437,18 @@ export function ViewTripPage() {
                   <td className="px-3 py-2">Commodity purchase</td>
                   <td className="px-3 py-2 text-right">{formatPkr(totals.goodsCost)}</td>
                 </tr>
+                {trip.storeDispatch && (
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3 py-2">Store goods cost allocated (no new purchase)</td>
+                    <td className="px-3 py-2 text-right">{formatPkr(trip.storeDispatch.allocatedMaterialCost)}</td>
+                  </tr>
+                )}
+                {trip.storeDispatch && (
+                  <tr className="border-b border-[var(--erp-border)]">
+                    <td className="px-3 py-2">Source overhead allocated</td>
+                    <td className="px-3 py-2 text-right">{formatPkr(trip.storeDispatch.allocatedOverheadCost)}</td>
+                  </tr>
+                )}
                 <tr className="border-b border-[var(--erp-border)]">
                   <td className="px-3 py-2">Brokerage</td>
                   <td className="px-3 py-2 text-right">{formatPkr(totals.brokerageCost)}</td>

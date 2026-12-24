@@ -17,6 +17,7 @@ import { createInventoryRouter } from './routes/inventoryRoutes.js';
 import { createExpenseRouter } from './routes/expenseRoutes.js';
 import { createAttachmentRouter } from './routes/attachmentRoutes.js';
 import { createReportRouter } from './routes/reportRoutes.js';
+import { createStoreRouter } from './routes/storeRoutes.js';
 import { createPdfRouter } from './routes/pdfRoutes.js';
 import { readBusinessDocument } from './services/businessDocumentRead.js';
 import { readInvoice } from './services/readModels.js';
@@ -56,6 +57,7 @@ export function createApp({ env, dbPool = pool } = {}) {
     app.use('/api/v1/finance', authenticate, createFinanceRouter({ dbPool }));
     app.use('/api/v1/parties', authenticate, createPartyRouter({ dbPool }));
     app.use('/api/v1/trips', authenticate, createTripRouter({ dbPool }));
+    app.use('/api/v1/stores', authenticate, createStoreRouter({ dbPool }));
     app.use('/api/v1/settlements', authenticate, createSettlementRouter({ dbPool }));
     app.use('/api/v1/inventory', authenticate, createInventoryRouter({ dbPool }));
     app.use('/api/v1/expenses', authenticate, createExpenseRouter({ dbPool }));

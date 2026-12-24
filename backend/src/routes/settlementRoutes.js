@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
+import { postAdvanceSettlement, applyPartyAdvances } from '../services/partyAdvanceService.js';
 import { withIdempotency } from '../services/idempotencyService.js';
 import {
     listOpenObligations,
@@ -25,6 +26,7 @@ const postSchema = previewSchema.extend({
     cashBankAccountId: z.string().uuid(),
     reference: z.string().max(80).optional(),
     narration: z.string().max(240).optional(),
+    allowAdvance: z.boolean().optional(),
     idempotencyKey: z.string().trim().min(1).max(120).optional()
 });
 
@@ -69,16 +71,31 @@ export function createSettlementRouter({ dbPool = pool } = {}) {
                     const resIdem = await withIdempotency(
                         client,
                         { userId: req.user.id, command: 'POST_SETTLEMENT', requestKey: idempotencyKey, payload },
-                        () => postSettlement(client, { ...payload, actorUserId: req.user.id, requestId: req.requestId })
+                        () => (payload.allowAdvance ? postAdvanceSettlement : postSettlement)(client, { ...payload, actorUserId: req.user.id, requestId: req.requestId })
                     );
                     return resIdem.response;
                 }
-                return postSettlement(client, { ...payload, actorUserId: req.user.id, requestId: req.requestId });
+                return (payload.allowAdvance ? postAdvanceSettlement : postSettlement)(client, { ...payload, actorUserId: req.user.id, requestId: req.requestId });
             }, { dbPool });
             return res.status(201).json({ voucher });
         } catch (err) {
             return next(err);
         }
+    });
+
+    router.post('/apply-advances', validateBody(z.object({
+        partyId: z.string().uuid(),
+        effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        idempotencyKey: z.string().trim().min(1).max(120)
+    })), async (req, res, next) => {
+        try {
+            const { idempotencyKey, ...payload } = req.validatedBody;
+            const result = await withTransaction(client => withIdempotency(client,
+                { userId: req.user.id, command: 'APPLY_PARTY_ADVANCES', requestKey: idempotencyKey, payload },
+                () => applyPartyAdvances(client, { ...payload, actorUserId: req.user.id, requestId: req.requestId })
+            ), { dbPool });
+            return res.status(201).json(result.response);
+        } catch (err) { return next(err); }
     });
 
     router.post('/:id/reverse', validateBody(reverseSchema), async (req, res, next) => {

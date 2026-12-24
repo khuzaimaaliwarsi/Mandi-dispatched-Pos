@@ -5,6 +5,11 @@ import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
 import { withIdempotency } from '../services/idempotencyService.js';
+import { listTripStoreAvailableLots } from '../services/commodityStoreService.js';
+import { createStoreDispatch } from '../services/storeDispatchService.js';
+import { resolveTripLoad } from '../services/tripLoad.js';
+import { D } from '../utils/money.js';
+import { ValidationError, NotFoundError } from '../utils/errors.js';
 import { getTripPaymentHistory } from '../services/tripPaymentHistory.js';
 import {
     appendSaafiBikri,
@@ -15,12 +20,35 @@ import {
     getTrip,
     listTrips,
     updateTrip,
+    validateRdAllocations,
     voidSaafiBikri
 } from '../services/tripService.js';
 
 const driverPhoneSchema = z.string().regex(/^[0-9]{0,11}$/, 'Driver phone must contain at most 11 digits');
 
-const tripLoadSchema = z.object({ unitId: z.string().uuid(), quantity: z.union([z.string(), z.number()]) }).strict();
+const tripLoadSchema = z.object({ unitId: z.string().uuid(), quantity: z.union([z.string(), z.number()]), bagCount: z.number().int().positive().max(1000000000).optional() }).strict();
+
+// At Store dispatch uses the existing Start Trip modal, but creates a NEW truck
+// Trip and immutable stock-out. No original purchase, supplier bill or AP repost.
+const rdAllocationsSchema = z.array(z.object({
+    rdPartyId: z.string().uuid(), quantityKg: z.union([z.string(), z.number()])
+}).strict()).max(100);
+
+const startStoredTripSchema = z.object({
+    receiptId: z.string().uuid(),
+    dispatchedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    tripLoad: tripLoadSchema,
+    actualLoadedBags: z.number().int().positive().max(1000000000),
+    rdAllocations: rdAllocationsSchema.optional(),
+    truckRegistration: z.string().trim().min(1).max(40),
+    destinationCity: z.string().trim().min(1).max(80),
+    driverName: z.string().trim().max(80).optional(),
+    driverPhone: z.string().regex(/^(?:[0-9]{11})?$/, '11 digits or blank').optional(),
+    rdPartyId: z.string().uuid().nullable().optional(),
+    notes: z.string().max(300).optional(),
+    idempotencyKey: z.string().trim().min(8).max(120),
+}).strict();
 
 export const createTripSchema = z.object({
     registeredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -31,6 +59,7 @@ export const createTripSchema = z.object({
     driverPhone: driverPhoneSchema.optional(),
     notes: z.string().max(300).optional(),
     rdPartyId: z.string().uuid().nullable().optional(),
+    rdAllocations: rdAllocationsSchema.optional(),
     tripLoad: tripLoadSchema.optional(),
     position: z.enum(['At Store', 'Dispatched']).default('Dispatched'),
     dispatchDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -47,6 +76,7 @@ export const createTripSchema = z.object({
             supplierName: z.string().optional(),
             commodity: z.string().trim().min(1),
             variety: z.string().optional(),
+            lotNumber: z.string().trim().max(80).optional(),
             supplierBillRef: z.string().optional(),
             unitId: z.string().uuid(),
             entryQty: z.union([z.string(), z.number()]).optional(),
@@ -89,6 +119,7 @@ export const updateTripSchema = z.object({
     driverPhone: driverPhoneSchema.optional(),
     notes: z.string().max(300).optional(),
     rdPartyId: z.string().uuid().nullable().optional(),
+    rdAllocations: rdAllocationsSchema.optional(),
     tripLoad: tripLoadSchema.optional(),
     additions: z.object({
         effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -104,6 +135,7 @@ const saafiSchema = z.object({
     effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     netAmount: z.union([z.string(), z.number()]),
     soldKg: z.union([z.string(), z.number()]).nullable().optional(),
+    rdPartyId: z.string().uuid().optional(),
     confirmArrival: z.boolean().optional(),
     idempotencyKey: z.string().trim().min(1).max(120).optional()
 });
@@ -130,6 +162,57 @@ export function createTripRouter({ dbPool = pool } = {}) {
         } catch (err) {
             return next(err);
         }
+    });
+
+    // Stock availability for an original holding Trip. This endpoint never posts anything.
+    router.get('/:id/store-stock', async (req, res, next) => {
+        try {
+            return res.json({ lots: await listTripStoreAvailableLots(dbPool, req.params.id) });
+        } catch (err) { return next(err); }
+    });
+
+    router.post('/:id/start-from-store', validateBody(startStoredTripSchema), async (req, res, next) => {
+        try {
+            const { idempotencyKey, ...payload } = req.validatedBody;
+            const dispatch = await withTransaction(async (client) => {
+                const result = await withIdempotency(client, {
+                    userId: req.user.id, command: 'START_TRIP_FROM_STORE',
+                    requestKey: idempotencyKey, payload: { sourceTripId: req.params.id, ...payload }
+                }, async () => {
+                    const r = await client.query(`
+                        SELECT r.store_id, r.source_trip_id
+                        FROM public.commodity_store_receipts r
+                        WHERE r.id = $1 AND r.source_trip_id = $2
+                    `, [payload.receiptId, req.params.id]);
+                    if (!r.rows.length) throw new NotFoundError('Store lot not found for this Trip');
+                    const load = await resolveTripLoad(client, payload.tripLoad);
+                    const kg = D(load.quantity).mul(load.kgPerUnit);
+                    if (kg.lte(0) || kg.decimalPlaces() > 6 || kg.gte('1000000000000')) {
+                        throw new ValidationError('Quantity x unit must result in valid KG, maximum 6 decimal places');
+                    }
+                    const allocations = await validateRdAllocations(client, payload.rdAllocations || [], load);
+                    const dispatch = await createStoreDispatch(client, {
+                        storeId: r.rows[0].store_id, receiptId: payload.receiptId,
+                        dispatchedDate: payload.dispatchedDate, dispatchedWeightKg: kg.toFixed(),
+                        actualLoadedBags: payload.actualLoadedBags,
+                        truckRegistration: payload.truckRegistration,
+                        destinationCity: payload.destinationCity,
+                        driverName: payload.driverName || '', driverPhone: payload.driverPhone || '',
+                        notes: payload.notes || '',
+                        tripLoad: load, dispatchTime: payload.dispatchTime,
+                        rdPartyId: allocations.length ? allocations[0].rdPartyId : payload.rdPartyId,
+                        actorUserId: req.user.id, requestId: req.requestId,
+                    });
+                    if (allocations.length) {
+                        await client.query('UPDATE public.trips SET rd_allocations=$2::jsonb WHERE document_id=$1',
+                            [dispatch.tripId, JSON.stringify(allocations)]);
+                    }
+                    return dispatch;
+                });
+                return result.response;
+            }, { dbPool });
+            return res.status(201).json({ dispatch });
+        } catch (err) { return next(err); }
     });
 
     router.get('/:id/payments', async (req, res, next) => {

@@ -193,13 +193,17 @@ export async function readTripReport(db,q={}) {
         COALESCE((SELECT SUM(x.purchase_amount) FROM public.trip_purchase_lines x WHERE x.trip_id=t.document_id),0) AS "purchaseCost",
         COALESCE((SELECT SUM(x.amount) FROM public.trip_expenses x WHERE x.trip_id=t.document_id),0)+COALESCE((SELECT SUM(b.amount) FROM public.trip_brokerage b JOIN public.trip_purchase_lines x ON x.document_id=b.purchase_line_id WHERE x.trip_id=t.document_id),0) AS "otherCost",
         COALESCE((SELECT SUM(r.used_cost) FROM public.trip_stock_reconciliations r JOIN public.trip_stock_issues i ON i.document_id=r.issue_id WHERE i.trip_id=t.document_id),0) AS "bardanaCost",
+        COALESCE((SELECT SUM(l.allocated_material_cost+l.allocated_overhead_cost)
+            FROM public.store_dispatch_trip_links l WHERE l.trip_id=t.document_id),0)
+          - COALESCE((SELECT SUM(l.allocated_material_cost+l.allocated_overhead_cost)
+            FROM public.store_dispatch_trip_links l WHERE l.source_trip_id=t.document_id),0) AS "storeCostTransfer",
         COALESCE((SELECT SUM(s.net_amount) FROM public.rd_sale_updates s WHERE s.trip_id=t.document_id),0)-COALESCE((SELECT SUM(v.original_net) FROM public.sale_voids v WHERE v.trip_id=t.document_id),0) AS "netSaafiBikri",
         EXISTS(SELECT 1 FROM public.rd_sale_updates s WHERE s.trip_id=t.document_id) AS "hasSales"
         FROM public.trips t JOIN public.business_documents d ON d.id=t.document_id LEFT JOIN public.parties p ON p.id=t.rd_party_id
         WHERE (t.registered_date BETWEEN $1::date AND $2::date OR EXISTS (SELECT 1 FROM public.trip_events te WHERE te.trip_id=t.document_id AND te.actual_date BETWEEN $1::date AND $2::date) OR EXISTS (SELECT 1 FROM public.rd_sale_updates rs JOIN public.posting_events pe ON pe.document_id=rs.document_id WHERE rs.trip_id=t.document_id AND pe.effective_date BETWEEN $1::date AND $2::date) OR EXISTS (SELECT 1 FROM public.sale_voids sv JOIN public.posting_events pe ON pe.document_id=sv.document_id WHERE sv.trip_id=t.document_id AND pe.effective_date BETWEEN $1::date AND $2::date)) AND ($3='' OR t.status=$3) AND ($4='' OR d.display_code ILIKE $4 OR t.truck_registration ILIKE $4 OR t.origin_city ILIKE $4 OR t.destination_city ILIKE $4)
         ORDER BY t.registered_date DESC,d.created_at DESC`,[from,to,text(q.status),q.search?pattern(q.search):'']);
-    for(const r of rows){r.totalCost=toFixed2(D(r.purchaseCost).plus(r.otherCost).plus(r.bardanaCost));r.profitLoss=r.hasSales?toFixed2(D(r.netSaafiBikri).minus(r.totalCost)):'0.00';r.resultLabel=!r.hasSales?'Sale Pending':D(r.profitLoss).lt(0)?'Loss':'Profit';}
-    return {rows,totals:totals(rows,['purchaseCost','otherCost','bardanaCost','totalCost','netSaafiBikri','profitLoss'])};
+    for(const r of rows){r.totalCost=toFixed2(D(r.purchaseCost).plus(r.otherCost).plus(r.bardanaCost).plus(r.storeCostTransfer));r.profitLoss=r.hasSales?toFixed2(D(r.netSaafiBikri).minus(r.totalCost)):'0.00';r.resultLabel=!r.hasSales?'Sale Pending':D(r.profitLoss).lt(0)?'Loss':'Profit';}
+    return {rows,totals:totals(rows,['purchaseCost','otherCost','bardanaCost','storeCostTransfer','totalCost','netSaafiBikri','profitLoss'])};
 }
 
 export async function readStockReport(db,q={}) {

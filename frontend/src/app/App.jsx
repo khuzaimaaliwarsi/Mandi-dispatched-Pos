@@ -18,6 +18,8 @@ const SaafiBikriPage = lazyPage(
   () => import('@/features/saafi-bikri/SaafiBikriPage'),
   'SaafiBikriPage'
 );
+const StoreLedgerDirectory = lazyPage(() => import('@/features/stores/StoreLedgerPage'), 'StoreLedgerDirectory');
+const StoreLedgerStatement = lazyPage(() => import('@/features/stores/StoreLedgerPage'), 'StoreLedgerStatement');
 const BardanaInventoryPage = lazyPage(
   () => import('@/features/bardana/BardanaInventoryPage'),
   'BardanaInventoryPage'
@@ -168,6 +170,8 @@ export default function App() {
                   <Route path="/trips/:tripId/edit" element={<AddTripPage />} />
                   <Route path="/trips/:tripId/saafi-bikri" element={<SaafiBikriPage />} />
 
+                  <Route path="/stores" element={<Navigate to="/ledgers/stores" replace />} />
+
                   {/* Bardana Management */}
                   <Route path="/bardana/inventory" element={<BardanaInventoryPage />} />
                   <Route path="/bardana/purchases" element={<StockPurchasePage />} />
@@ -178,6 +182,8 @@ export default function App() {
 
                   {/* Ledgers */}
                   <Route path="/ledgers" element={<PartyDirectoryPage />} />
+                  <Route path="/ledgers/stores" element={<StoreLedgerDirectory />} />
+                  <Route path="/ledgers/stores/:storeId" element={<StoreLedgerStatement />} />
                   <Route path="/ledgers/type/:role" element={<PartyDirectoryPage />} />
                   <Route path="/ledgers/party/:partyId" element={<PartyLedgerPage />} />
 

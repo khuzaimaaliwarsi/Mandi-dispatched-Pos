@@ -21,9 +21,11 @@ export function projectPartyGeneralLedger(parties, events, {from='',to,role='',b
     for(const e of history.filter(e=>!from||e.date>=from)) {
       const a=cents(e.amount);
       if(e.action==='ORIGIN') {
-        if(e.obligation_kind==='SUPPLIER_REFUND') returns+=a;
+        if(e.obligation_kind==='PARTY_ADVANCE_PAID') paid+=a;
+        else if(e.obligation_kind==='PARTY_ADVANCE_RECEIVED') received+=a;
+        else if(e.obligation_kind==='SUPPLIER_REFUND') returns+=a;
         else if(!['PARTY_AR','PARTY_AP'].includes(e.obligation_kind)) gross+=a;
-      } else if(e.action==='CREDIT'||e.action==='CREDIT_REVERSAL') returns+=e.action==='CREDIT'?a:-a;
+      } else if(e.action==='ADVANCE_APPLY') { /* no cash or return */ } else if(e.action==='CREDIT'||e.action==='CREDIT_REVERSAL') returns+=e.action==='CREDIT'?a:-a;
       else if(e.action==='REFUND') { returns+=a; refunds+=a; }
       else if(['SETTLEMENT','REVERSAL'].includes(e.action)) {
         const net=e.action==='REVERSAL'?-a:a;

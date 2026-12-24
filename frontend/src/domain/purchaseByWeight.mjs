@@ -104,3 +104,48 @@ export function suggestTripLoad(goods, units) {
     const quantity = compactPurchaseDecimal(fixedRatio(totalMicros, factorMicros, 6));
     return validPurchaseDecimal(quantity) ? { unitId: unit.id, quantity } : null;
 }
+
+
+// At Store / Holding registration is a receipt of the purchased goods, not an
+// independent truck load. Derive its display unit and quantity from every
+// Step 01 purchase line (Bags AND Weight modes), without changing purchase money.
+// Different purchase units are combined as KG; invalid/incomplete purchases
+// never produce a misleading partial receipt.
+export function suggestStoreReceiptLoad(goods, units) {
+    if (!goods?.length || !units?.length) return null;
+    const active = units.filter(u => u.active !== false && u.id && validPurchaseDecimal(u.kgPerUnit));
+    const selected = [];
+    let totalWeightMicros = 0n;
+    for (const line of goods) {
+        const rawQty = hasWeightInput(line) ? line.inputWeightKg : line.entryQty;
+        if (!validPurchaseDecimal(rawQty) || !validPurchaseDecimal(line.kgPerUnit)) return null;
+        const matches = active.filter(u => u.name === line.entryUnit);
+        if (matches.length !== 1) return null;
+        const master = decimal(matches[0].kgPerUnit, 'Unit factor');
+        const snapshot = decimal(line.kgPerUnit, 'Line factor');
+        if (master.n * snapshot.d !== snapshot.n * master.d) return null;
+        const entered = decimal(rawQty, 'Purchase quantity');
+        // WEIGHT input is KG already; BAGS input must be multiplied by KG/bag.
+        const n = hasWeightInput(line) ? entered.n : entered.n * snapshot.n;
+        const d = hasWeightInput(line) ? entered.d : entered.d * snapshot.d;
+        totalWeightMicros += (n * 1000000n + d / 2n) / d;
+        selected.push(matches[0]);
+    }
+    if (totalWeightMicros <= 0n) return null;
+    const unit = selected.every(u => u.id === selected[0].id)
+        ? selected[0]
+        : active.find(u => u.name === 'KG' && Number(u.kgPerUnit) === 1);
+    if (!unit) return null;
+    const factor = decimal(unit.kgPerUnit, 'Unit factor');
+    const factorMicros = (factor.n * 1000000n + factor.d / 2n) / factor.d;
+    if (factorMicros <= 0n) return null;
+    const quantity = compactPurchaseDecimal(fixedRatio(totalWeightMicros, factorMicros, 6));
+    const weightKg = compactPurchaseDecimal(fixedRatio(totalWeightMicros, 1000000n, 6));
+    // Both fields are posted as numeric(18,6); reject impossible totals.
+    if (!validPurchaseDecimal(quantity) || !validPurchaseDecimal(weightKg)) return null;
+    return {
+        unitId: unit.id,
+        quantity,
+        weightKg,
+    };
+}

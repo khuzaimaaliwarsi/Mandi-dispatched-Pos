@@ -6,6 +6,7 @@ import { postJournalEntry, resolveSystemAccounts } from './accountingService.js'
 import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
 import { resolveTripLoad } from './tripLoad.js';
+import { ensureCommodityStore, recordStoreReceiptsForTrip } from './commodityStoreService.js';
 import { resolveTripPurchaseInput } from './tripPurchaseInput.mjs';
 import { resolveTripBrokerageInput } from './tripBrokerageInput.mjs';
 import { enrichTripRead } from './tripReadModel.js';
@@ -59,7 +60,7 @@ export async function getTrip(dbPool, tripId) {
             WHERE b.trip_id = $1 AND b.active = TRUE`, [tripId])
     ]);
 
-    return enrichTripRead(dbPool, tripId, {
+    const tripRead = await enrichTripRead(dbPool, tripId, {
         ...tRes.rows[0],
         saafiBill: bills.rows[0] || null,
         goods: goods.rows,
@@ -68,12 +69,77 @@ export async function getTrip(dbPool, tripId) {
         sales: sales.rows,
         events: events.rows
     });
+    const linked = await dbPool.query(`
+        SELECT l.source_trip_id, l.dispatch_id, l.allocated_material_cost,
+            l.allocated_overhead_cost, src.display_code AS source_trip_code,
+            sd.display_code AS dispatch_code, d.actual_loaded_bags,
+            dl.dispatched_weight_kg, p.commodity, p.lot_number, st.name AS store_name
+        FROM public.store_dispatch_trip_links l
+        JOIN public.commodity_store_dispatches d ON d.document_id=l.dispatch_id
+        JOIN public.commodity_store_dispatch_lines dl ON dl.dispatch_id=l.dispatch_id
+        JOIN public.commodity_store_receipts r ON r.id=l.receipt_id
+        JOIN public.trip_purchase_lines p ON p.document_id=r.purchase_line_id
+        JOIN public.commodity_stores st ON st.id=d.store_id
+        JOIN public.business_documents src ON src.id=l.source_trip_id
+        JOIN public.business_documents sd ON sd.id=l.dispatch_id
+        WHERE l.trip_id=$1
+    `, [tripId]);
+    // Original At Store purchase remains visible until the last KG is dispatched.
+    // This is informational stock, not another purchase or financial posting.
+    if (!linked.rows.length && tripRead.status === 'At Store') {
+        const stock = await dbPool.query(`
+            SELECT COALESCE(SUM(r.received_weight_kg - COALESCE((
+                SELECT SUM(dl.dispatched_weight_kg)
+                FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id
+            ), 0)), 0)::text AS available_kg
+            FROM public.commodity_store_receipts r
+            WHERE r.source_trip_id = $1
+        `, [tripId]);
+        return { ...tripRead, storeAvailableKg: stock.rows[0]?.available_kg || '0' };
+    }
+    if (!linked.rows.length) return tripRead;
+    const d = linked.rows[0];
+    const cost = add(d.allocated_material_cost, d.allocated_overhead_cost);
+    const total = add(tripRead.totals.tripCost, cost);
+    return {
+        ...tripRead,
+        storeDispatch: {
+            sourceTripId: d.source_trip_id, sourceTripCode: d.source_trip_code,
+            dispatchId: d.dispatch_id, dispatchCode: d.dispatch_code,
+            storeName: d.store_name, commodity: d.commodity, lotNumber: d.lot_number,
+            actualLoadedBags: d.actual_loaded_bags, dispatchedWeightKg: d.dispatched_weight_kg,
+            allocatedMaterialCost: toFixed2(d.allocated_material_cost),
+            allocatedOverheadCost: toFixed2(d.allocated_overhead_cost)
+        },
+        totals: { ...tripRead.totals, tripCost: toFixed2(total),
+            tripResult: toFixed2(sub(tripRead.totals.netSaafiBikri, total)) }
+    };
 }
 
 async function partyName(client, id, role) {
     const res = await client.query('SELECT name FROM public.parties WHERE id = $1 AND ledger_role = $2 AND active = TRUE', [id, role]);
     if (!res.rows.length) throw new ValidationError(`Select an active ${role} party`);
     return res.rows[0].name;
+}
+
+export async function validateRdAllocations(client, rows = [], load) {
+    if (!rows.length) return [];
+    if (!load) throw new ValidationError('Enter trip load before allocating RDs');
+    const seen = new Set();
+    let total = D(0);
+    const result = [];
+    for (const row of rows) {
+        const q = String(row.quantityKg ?? '').trim();
+        if (!row.rdPartyId || seen.has(row.rdPartyId) || !/^\d{1,12}(?:\.\d{1,6})?$/.test(q) || D(q).lte(0)) {
+            throw new ValidationError('Select distinct RDs and enter positive allocated KG');
+        }
+        await partyName(client, row.rdPartyId, 'Receiver');
+        seen.add(row.rdPartyId);
+        total = add(total, q);
+        result.push({ rdPartyId: row.rdPartyId, quantityKg: D(q).toFixed() });
+    }
+    if (!total.eq(D(load.quantity).mul(load.kgPerUnit))) throw new ValidationError('RD allocations must equal the trip load in KG');
+    return result;
 }
 
 export async function createTrip(
@@ -87,6 +153,7 @@ export async function createTrip(
         driverPhone = '',
         notes = '',
         rdPartyId = null,
+        rdAllocations = [],
         tripLoad,
         position = 'Dispatched',
         storeHolding = null,
@@ -106,6 +173,8 @@ export async function createTrip(
     if (position === 'Dispatched' && dispatchDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
     const load = await resolveTripLoad(client, tripLoad);
     if (load && rdPartyId) await partyName(client, rdPartyId, 'Receiver');
+    const allocations = await validateRdAllocations(client, rdAllocations, load);
+    if (allocations.length) rdPartyId = allocations[0].rdPartyId;
     const displayCode = await nextDocumentCode(client, 'TRP');
     const tripDoc = await createBusinessDocument(client, {
         kind: 'TRIP',
@@ -129,6 +198,7 @@ export async function createTrip(
         [tripDoc.id, registeredDate, truckRegistration, originCity, destinationCity, driver, notes, rdPartyId, finalStatus, driverPhone]
     );
 
+    if (allocations.length) await client.query('UPDATE public.trips SET rd_allocations=$2::jsonb WHERE document_id=$1', [tripDoc.id, JSON.stringify(allocations)]);
     if (load) {
         await client.query(`UPDATE public.trips SET registered_load=$2::jsonb, dispatch_load=$3::jsonb WHERE document_id=$1`,
             [tripDoc.id, JSON.stringify(load), finalStatus === 'Dispatched' ? JSON.stringify(load) : null]);
@@ -143,10 +213,13 @@ export async function createTrip(
 
     if (finalStatus === 'At Store') {
         if (!storeHolding?.storeName) throw new ValidationError('Store name is required for At Store holding');
+        const store = await ensureCommodityStore(client, {
+            name: storeHolding.storeName, location: storeHolding.location || '', actorUserId, requestId
+        });
         await client.query(
-            `INSERT INTO public.trip_store_holdings (trip_id, store_name, owner_name, phone, event_id, location)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [tripDoc.id, storeHolding.storeName, storeHolding.ownerName || '', storeHolding.phone || '', teRes.rows[0].id, storeHolding.location || '']
+            `INSERT INTO public.trip_store_holdings (trip_id, store_name, owner_name, phone, event_id, location, store_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [tripDoc.id, storeHolding.storeName, storeHolding.ownerName || '', storeHolding.phone || '', teRes.rows[0].id, storeHolding.location || '', store.id]
         );
     } else {
         const dispEvt = await createPostingEvent(client, {
@@ -164,6 +237,9 @@ export async function createTrip(
     }
 
     const totalWip = await postTripCostLines(client, { tripDoc, displayCode, registeredDate, goods, expenses, bardanaItems, actorUserId, requestId, postingEventId: regEvt.id });
+    if (finalStatus === 'At Store') {
+        await recordStoreReceiptsForTrip(client, { tripId: tripDoc.id, actorUserId });
+    }
 
     await recordAuditEvent(client, {
         actorUserId,
@@ -218,8 +294,8 @@ async function postTripCostLines(client, {
 
         const lineRes = await client.query(
             `INSERT INTO public.trip_purchase_lines
-                (document_id, trip_id, line_number, supplier_party_id, supplier_name_snapshot, commodity, variety, unit_id, unit_label_snapshot, entry_qty, kg_per_unit, entry_rate, supplier_bill_ref, input_weight_kg)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                (document_id, trip_id, line_number, supplier_party_id, supplier_name_snapshot, commodity, variety, unit_id, unit_label_snapshot, entry_qty, kg_per_unit, entry_rate, supplier_bill_ref, input_weight_kg, lot_number)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
              RETURNING weight_kg, purchase_amount`,
             [
                 lineDoc.id,
@@ -235,7 +311,8 @@ async function postTripCostLines(client, {
                 kgPerUnit,
                 purchaseInput.entryRate,
                 g.supplierBillRef || '',
-                purchaseInput.inputWeightKg
+                purchaseInput.inputWeightKg,
+                g.lotNumber || null
             ]
         );
 
@@ -414,13 +491,23 @@ async function postTripCostLines(client, {
 
 export async function appendSaafiBikri(
     client,
-    { tripId, effectiveDate, netAmount, soldKg = null, confirmArrival = false, actorUserId, requestId }
+    { tripId, effectiveDate, netAmount, soldKg = null, rdPartyId, confirmArrival = false, actorUserId, requestId }
 ) {
     const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
     const trip = tRes.rows[0];
     if (trip.status === 'Closed') throw new ValidationError('Cannot add Saafi Bikri to a Closed trip');
-    if (!trip.rd_party_id) throw new ValidationError('Assign an RD party before posting Saafi Bikri');
+    const allocations = trip.rd_allocations || [];
+    const selectedRd = rdPartyId || trip.rd_party_id;
+    if (!selectedRd) throw new ValidationError('Assign an RD party before posting Saafi Bikri');
+    if (allocations.length && !allocations.some(a => a.rdPartyId === selectedRd)) throw new ValidationError('Select an allocated RD');
+    if (!allocations.length && selectedRd !== trip.rd_party_id) throw new ValidationError('RD is not assigned to this trip');
+    if (allocations.length) {
+        if (soldKg == null || !/^\d{1,12}(?:\.\d{1,6})?$/.test(String(soldKg)) || D(soldKg).lte(0)) throw new ValidationError('Positive sold KG is required for allocated RDs');
+        const used = await client.query('SELECT COALESCE(SUM(sold_kg),0) AS kg FROM public.rd_sale_updates WHERE trip_id=$1 AND rd_party_id=$2', [tripId, selectedRd]);
+        const limit = allocations.find(a => a.rdPartyId === selectedRd).quantityKg;
+        if (add(used.rows[0].kg, soldKg).gt(limit)) throw new ValidationError('Sold KG exceeds this RD allocation');
+    }
 
     if (trip.status === 'Dispatched') {
         if (!confirmArrival) throw new ValidationError('Confirm trip arrival before posting Saafi Bikri');
@@ -439,7 +526,21 @@ export async function appendSaafiBikri(
         await client.query("UPDATE public.trips SET status = 'Arrived' WHERE document_id = $1", [tripId]);
     }
 
-    const rdRes = await client.query('SELECT name FROM public.parties WHERE id = $1', [trip.rd_party_id]);
+    const storeLinked = await client.query(`
+        SELECT dl.dispatched_weight_kg FROM public.store_dispatch_trip_links link
+        JOIN public.commodity_store_dispatch_lines dl ON dl.dispatch_id=link.dispatch_id
+        WHERE link.trip_id=$1
+    `, [tripId]);
+    if (storeLinked.rows.length && soldKg !== null) {
+        const previousSales = await client.query(
+            'SELECT COALESCE(SUM(sold_kg),0) AS sold_kg FROM public.rd_sale_updates WHERE trip_id=$1', [tripId]
+        );
+        if (add(previousSales.rows[0].sold_kg, soldKg).gt(D(storeLinked.rows[0].dispatched_weight_kg))) {
+            throw new ValidationError('Sold KG cannot exceed this truck dispatch weight');
+        }
+    }
+
+    const rdRes = await client.query('SELECT name FROM public.parties WHERE id = $1', [selectedRd]);
     const cntRes = await client.query('SELECT COALESCE(MAX(sale_number), 0)::int AS max_num FROM public.rd_sale_updates WHERE trip_id = $1', [tripId]);
     const saleNumber = cntRes.rows[0].max_num + 1;
 
@@ -463,14 +564,14 @@ export async function appendSaafiBikri(
     await client.query(
         `INSERT INTO public.rd_sale_updates (document_id, trip_id, rd_party_id, rd_name_snapshot, sale_number, sold_kg, net_amount)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [sbDoc.id, tripId, trip.rd_party_id, rdRes.rows[0].name, saleNumber, soldKg, amt]
+        [sbDoc.id, tripId, selectedRd, rdRes.rows[0].name, saleNumber, soldKg, amt]
     );
 
     const obRes = await client.query(
         `INSERT INTO public.obligations (source_document_id, origin_event_id, party_id, trip_id, direction, obligation_kind, original_amount)
          VALUES ($1, $2, $3, $4, 'AR', 'SAAFI_BIKRI', $5)
          RETURNING id`,
-        [sbDoc.id, sbEvt.id, trip.rd_party_id, tripId, amt]
+        [sbDoc.id, sbEvt.id, selectedRd, tripId, amt]
     );
 
     const sys = await resolveSystemAccounts(client, ['AR', 'DEFER']);
@@ -478,7 +579,7 @@ export async function appendSaafiBikri(
         postingEventId: sbEvt.id,
         entryKind: 'SAAFI_BIKRI',
         lines: [
-            { chartAccountId: sys.get('AR').id, debit: amt, credit: '0.00', partyId: trip.rd_party_id, obligationId: obRes.rows[0].id, tripId, description: `Saafi Bikri ${sbCode}` },
+            { chartAccountId: sys.get('AR').id, debit: amt, credit: '0.00', partyId: selectedRd, obligationId: obRes.rows[0].id, tripId, description: `Saafi Bikri ${sbCode}` },
             { chartAccountId: sys.get('DEFER').id, debit: '0.00', credit: amt, tripId, description: `Deferred Saafi Bikri ${sbCode}` }
         ]
     });
@@ -565,7 +666,7 @@ export async function closeTrip(client, { tripId, effectiveDate, actorUserId, re
 
 export async function updateTrip(
     client,
-    { tripId, truckRegistration, originCity, destinationCity, driver, driverPhone, notes, rdPartyId, tripLoad, version, additions, actorUserId, requestId }
+    { tripId, truckRegistration, originCity, destinationCity, driver, driverPhone, notes, rdPartyId, rdAllocations, tripLoad, version, additions, actorUserId, requestId }
 ) {
     const tRes = await client.query('SELECT * FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
@@ -575,13 +676,38 @@ export async function updateTrip(
         throw new ConflictError('VERSION_CONFLICT', 'Trip was modified by another request');
     }
 
+    const linkedDispatch = await client.query('SELECT dispatch_id FROM public.store_dispatch_trip_links WHERE trip_id=$1', [tripId]);
+    if (linkedDispatch.rows.length) {
+        if (truckRegistration !== undefined && truckRegistration !== trip.truck_registration ||
+            originCity !== undefined && originCity !== trip.origin_city ||
+            destinationCity !== undefined && destinationCity !== trip.destination_city ||
+            driver !== undefined && driver !== trip.driver ||
+            driverPhone !== undefined && driverPhone !== trip.driver_phone) {
+            throw new ValidationError('Linked store truck details are immutable; edit RD, notes or add trip expenses instead');
+        }
+        if (additions?.goods?.length) {
+            throw new ValidationError('Do not create another supplier purchase on a store-dispatch Trip');
+        }
+    }
+
     if (rdPartyId !== undefined && rdPartyId !== trip.rd_party_id) {
         const sales = await client.query('SELECT 1 FROM public.rd_sale_updates WHERE trip_id = $1 LIMIT 1', [tripId]);
         if (sales.rows.length) throw new ValidationError('RD cannot be changed after Saafi Bikri has been posted');
         if (rdPartyId) await partyName(client, rdPartyId, 'Receiver');
     }
     const load = await resolveTripLoad(client, tripLoad);
+    if (rdAllocations !== undefined) {
+        const previous = trip.rd_allocations || [];
+        const normalized = await validateRdAllocations(client, rdAllocations, load || trip.dispatch_load || trip.registered_load);
+        const sales = await client.query('SELECT 1 FROM public.rd_sale_updates WHERE trip_id=$1 LIMIT 1', [tripId]);
+        if (sales.rows.length && JSON.stringify(previous) !== JSON.stringify(normalized)) {
+            throw new ValidationError('RD allocations cannot change after Saafi Bikri has been posted');
+        }
+        await client.query('UPDATE public.trips SET rd_allocations=$2::jsonb WHERE document_id=$1', [tripId, JSON.stringify(normalized)]);
+        if (normalized.length) await client.query('UPDATE public.trips SET rd_party_id=$2 WHERE document_id=$1', [tripId, normalized[0].rdPartyId]);
+    }
     if (load && !['Open', 'At Store'].includes(trip.status)) throw new ValidationError('Registered load can only be edited before dispatch');
+    if (load && trip.rd_allocations?.length && rdAllocations === undefined) await validateRdAllocations(client, trip.rd_allocations, load);
     if (load) await client.query('UPDATE public.trips SET registered_load=$2::jsonb WHERE document_id=$1', [tripId, JSON.stringify(load)]);
     if (additions) {
         const { effectiveDate, goods = [], expenses = [], bardanaItems = [] } = additions;
@@ -604,6 +730,9 @@ export async function updateTrip(
                 goods, expenses, bardanaItems, actorUserId, requestId, postingEventId: event.id,
                 goodsOffset: Number(row.goods_offset), expenseOffset: Number(row.expense_offset)
             });
+            if (trip.status === 'At Store' && goods.length) {
+                await recordStoreReceiptsForTrip(client, { tripId, actorUserId });
+            }
         }
     }
     const res = await client.query(
@@ -626,15 +755,26 @@ export async function updateTrip(
 }
 
 export async function dispatchTrip(client, { tripId, effectiveDate, dispatchTime, tripLoad, rdPartyId, actorUserId, requestId }) {
-    const tRes = await client.query('SELECT status, registered_date, rd_party_id FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
+    const tRes = await client.query('SELECT status, registered_date, rd_party_id, rd_allocations FROM public.trips WHERE document_id = $1 FOR UPDATE', [tripId]);
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
     const registration = tRes.rows[0].registered_date;
     const registeredDate = registration instanceof Date ? registration.toISOString().slice(0, 10) : String(registration).slice(0, 10);
     if (effectiveDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
     const fromStatus = tRes.rows[0].status;
     if (!['Open', 'At Store'].includes(fromStatus)) throw new ValidationError(`Cannot dispatch trip from status ${fromStatus}`);
+    // An At Store receipt is stock, not a single vehicle departure. The old
+    // Start Trip endpoint must not mark the entire lot as dispatched while
+    // independent truck dispatches still have stock to allocate.
+    if (fromStatus === 'At Store') {
+        const receipt = await client.query('SELECT 1 FROM public.commodity_store_receipts WHERE source_trip_id = $1 LIMIT 1', [tripId]);
+        if (receipt.rows.length) throw new ValidationError('Use Store Management to dispatch this stored purchase truck by truck');
+    }
 
     const load = await resolveTripLoad(client, tripLoad);
+    if (tRes.rows[0].rd_allocations?.length) {
+        if (rdPartyId !== undefined && rdPartyId !== tRes.rows[0].rd_party_id) throw new ValidationError('Edit RD allocations in Trip Information');
+        await validateRdAllocations(client, tRes.rows[0].rd_allocations, load);
+    }
     if (rdPartyId !== undefined && rdPartyId !== tRes.rows[0].rd_party_id) {
         const sales = await client.query('SELECT 1 FROM public.rd_sale_updates WHERE trip_id=$1 LIMIT 1', [tripId]);
         if (sales.rows.length) throw new ValidationError('RD cannot be changed after Saafi Bikri has been posted');
@@ -676,6 +816,8 @@ export async function voidSaafiBikri(client, { tripId, effectiveDate, reason, ca
     if (tRes.rows.length === 0) throw new NotFoundError('Trip not found');
     if (tRes.rows[0].status !== 'Closed') throw new ValidationError('Only Closed trips can void Saafi Bikri');
 
+    const distinctRds = await client.query('SELECT COUNT(DISTINCT rd_party_id)::int AS count FROM public.rd_sale_updates WHERE trip_id=$1', [tripId]);
+    if (distinctRds.rows[0].count > 1) throw new ValidationError('Multi-RD trip void requires separate party refunds and is unavailable');
     const dup = await client.query('SELECT document_id FROM public.sale_voids WHERE trip_id = $1 LIMIT 1', [tripId]);
     if (dup.rows.length > 0) throw new ConflictError('ALREADY_VOIDED', 'Trip Saafi Bikri already voided');
 

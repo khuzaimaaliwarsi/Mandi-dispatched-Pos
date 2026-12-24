@@ -21,6 +21,7 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
   const [manualMap, setManualMap] = useState({});
   const [cashBankAccount, setCashBankAccount] = useState('');
   const [reference, setReference] = useState('');
+  const [allowAdvance, setAllowAdvance] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [idempotencyKey] = useState(
     () => `IDEM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -104,7 +105,16 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
       return;
     }
 
-    if (eligibleError || isFetching || preview.error) return;
+    const advanceEnabled = allowAdvance && scope.type === 'PARTY' && mode === 'OLDEST_FIRST';
+    if (eligibleError || isFetching || (!advanceEnabled && preview.error)) return;
+    if (advanceEnabled) {
+      mutation.mutate({
+        direction: isReceipt ? 'RECEIPT' : 'PAYMENT', partyId: scope.partyId,
+        scope: { type: 'ALL' }, mode, amount: totalToPost, effectiveDate,
+        cashBankAccountId: activeAccount, reference, idempotencyKey, allowAdvance: true
+      });
+      return;
+    }
     const selected = mode === 'MANUAL'
       ? eligible.filter((ob) => D(manualMap[ob.id] || 0).gt(0))
       : eligible.filter((ob) => preview.allocations.some((a) => a.obligationId === ob.id));
@@ -131,6 +141,7 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
     });
   };
 
+  const advanceEnabled = allowAdvance && scope.type === 'PARTY' && mode === 'OLDEST_FIRST';
   const allocLookup = new Map(preview.allocations.map((a) => [a.obligationId, a]));
 
   return (
@@ -213,6 +224,15 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
             )}
           </div>
         </div>
+
+        {scope.type === 'PARTY' && mode === 'OLDEST_FIRST' && (
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={allowAdvance} onChange={e => setAllowAdvance(e.target.checked)} />
+            Allow advance for any amount above outstanding
+            {advanceEnabled && Number(activeAmount) > Number(totalOutstanding) &&
+              <strong> · Advance Rs. {formatPkr(Number(activeAmount) - Number(totalOutstanding))}</strong>}
+          </label>
+        )}
 
         <div>
           <Label htmlFor="settle-ref">Reference / Narration</Label>
@@ -301,7 +321,7 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
           </table>
         </div>
 
-        {(errorMsg || eligibleError || preview.error) && (
+        {(errorMsg || eligibleError || (!advanceEnabled && preview.error)) && (
           <p className="text-[12px] text-[var(--erp-danger)] font-medium">
             {errorMsg || eligibleError?.message || preview.error}
           </p>
@@ -314,7 +334,7 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
           <Button
             type="submit"
             variant="primary"
-            disabled={mutation.isPending || isFetching || Boolean(eligibleError) || !eligible.length || Boolean(preview.error)}
+            disabled={mutation.isPending || isFetching || Boolean(eligibleError) || (!advanceEnabled && (!eligible.length || Boolean(preview.error)))}
           >
             {mutation.isPending
               ? 'Posting...'

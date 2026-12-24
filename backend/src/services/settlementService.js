@@ -5,7 +5,7 @@ import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './
 import { postJournalEntry, resolveSystemAccounts, reverseJournalEntry } from './accountingService.js';
 import { getCashBankBalance } from './financeService.js';
 
-export async function listOpenObligations(dbPool, { partyId = null, direction = null, scopeType = 'ALL', tripId = null, obligationId = null, sourceDocumentId = null, effectiveDate = null } = {}) {
+export async function listOpenObligations(dbPool, { partyId = null, direction = null, scopeType = 'ALL', tripId = null, obligationId = null, sourceDocumentId = null, effectiveDate = null, includeAdvances = false } = {}) {
     const params = [];
     const clauses = [];
     if (partyId) {
@@ -27,6 +27,7 @@ export async function listOpenObligations(dbPool, { partyId = null, direction = 
     }
     if (scopeType === 'TRIP' && !tripId) throw new ValidationError('Trip scope requires a trip identifier');
     if (effectiveDate) { params.push(effectiveDate); clauses.push(`e.effective_date <= $${params.length}::date`); }
+    if (!includeAdvances) clauses.push("o.obligation_kind NOT IN ('PARTY_ADVANCE_PAID','PARTY_ADVANCE_RECEIVED')");
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const res = await dbPool.query(
         `SELECT * FROM (

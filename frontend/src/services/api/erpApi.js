@@ -118,6 +118,15 @@ export const erpApi = {
       });
     },
   },
+  stores: {
+    list: () => apiRequest('/api/v1/stores').then((r) => r.stores),
+    heldTrips: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/held-trips`).then((r) => r.trips),
+    receipts: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/receipts`).then((r) => r.receipts),
+    ledger: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/ledger`).then((r) => r.movements),
+    dispatches: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/dispatches`).then((r) => r.dispatches),
+    dispatch: (id, payload) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/dispatches`, {method: 'POST', body: payload}).then((r) => r.dispatch),
+    linkTrip: (id, dispatchId) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/dispatches/${encodeURIComponent(dispatchId)}/link-trip`, {method: 'POST'}).then((r) => r.trip),
+  },
   settings: {
     getProfile: () => apiRequest('/api/v1/settings/profile').then((r) => r.profile),
     updateProfile: (payload) =>
@@ -203,6 +212,10 @@ export const erpApi = {
       if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));
       return apiRequest(`/api/v1/trips/${id}`).then((r) => r.trip);
     },
+    storeStock: (id) => apiRequest(`/api/v1/trips/${encodeURIComponent(id)}/store-stock`).then((r) => r.lots),
+    startFromStore: (id, payload) => apiRequest(`/api/v1/trips/${encodeURIComponent(id)}/start-from-store`, {
+      method: 'POST', body: payload,
+    }).then((r) => r.dispatch),
     create: (payload) =>
       apiRequest('/api/v1/trips', { method: 'POST', body: payload }).then((r) => r.trip),
     update: (id, payload) => {
@@ -416,6 +429,7 @@ export const erpApi = {
       apiRequest('/api/v1/settlements/preview', { method: 'POST', body: payload }),
     post: (payload) =>
       apiRequest('/api/v1/settlements', { method: 'POST', body: payload }).then((r) => r.voucher),
+    applyAdvances: (payload) => apiRequest('/api/v1/settlements/apply-advances', { method: 'POST', body: payload }),
     reverse: (id, payload) =>
       apiRequest(`/api/v1/settlements/${id}/reverse`, { method: 'POST', body: payload }).then(
         (r) => r.reversal

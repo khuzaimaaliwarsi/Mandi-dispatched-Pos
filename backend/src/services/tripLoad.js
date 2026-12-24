@@ -14,5 +14,5 @@ export async function resolveTripLoad(client, input) {
     );
     if (!rows.length) throw new ValidationError('Select an active commodity measurement unit');
     const unit = rows[0];
-    return { unitId: unit.id, unitName: unit.name, kgPerUnit: String(unit.kg_per_unit), quantity };
+    return { unitId: unit.id, unitName: unit.name, kgPerUnit: String(unit.kg_per_unit), quantity, ...(input.bagCount ? { bagCount: input.bagCount } : {}) };
 }

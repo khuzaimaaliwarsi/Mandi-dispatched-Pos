@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { todayKarachi } from '@/domain/dates';
 import { LEDGER_ROLES } from '@/app/navigation';
@@ -23,6 +23,18 @@ import { usePrintableReport } from '@/hooks/usePrintableReport';
 export function PartyLedgerPage() {
   const { partyId } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const adjustAdvances = useMutation({
+    mutationFn: () => erpService.settlements.applyAdvances({
+      partyId, effectiveDate: todayKarachi(), idempotencyKey: crypto.randomUUID()
+    }),
+    onSuccess: (result) => {
+      for (const key of ['parties','settlements','finance','trips','inventory','reports','dashboard','saafi'])
+        queryClient.invalidateQueries({ queryKey: [key] });
+      window.alert(result.applications?.length ? 'Advance adjusted successfully.' : 'No matching advance and open bill to adjust.');
+    },
+    onError: err => window.alert(err.message || 'Could not adjust advance.')
+  });
 
   const [dateRange, setDateRange] = useState({ from: '', to: todayKarachi() });
   const [profileOpen, setProfileOpen] = useState(false);
@@ -141,8 +153,8 @@ export function PartyLedgerPage() {
   const roleMeta = LEDGER_ROLES.find((r) => r.internalType === party.type);
   const roleLabel = roleMeta ? roleMeta.label : party.type;
 
-  const hasPayable = Number(balancesAsOfTo.payable) > 0.005;
-  const hasReceivable = Number(balancesAsOfTo.receivable) > 0.005;
+  const hasPayable = Number(balancesAsOfTo.payable) - Number(balancesAsOfTo.advanceReceived || 0) > 0.005;
+  const hasReceivable = Number(balancesAsOfTo.receivable) - Number(balancesAsOfTo.advancePaid || 0) > 0.005;
 
   const columns = [
     { accessorKey: 'date', header: 'Date' },
@@ -292,6 +304,11 @@ export function PartyLedgerPage() {
             </Button>
             <Button onClick={() => setProfileOpen(true)}>Profile / banks</Button>
             <Button onClick={() => setOpeningOpen(true)}>Opening balance</Button>
+            <Button onClick={() => setSettlementConfig({ direction: 'PAY', scope: { type: 'PARTY', partyId: party.id }, title: 'Pay / Advance — ' + party.name })}>Pay / Advance</Button>
+            <Button onClick={() => setSettlementConfig({ direction: 'RECEIPT', scope: { type: 'PARTY', partyId: party.id }, title: 'Receive / Advance — ' + party.name })}>Receive / Advance</Button>
+            <Button disabled={adjustAdvances.isPending} onClick={() => {
+              if (window.confirm('Adjust available advances against open bills for this party as of today?')) adjustAdvances.mutate();
+            }}>Adjust Advance</Button>
             {hasPayable && (
               <Button
                 variant="primary"
@@ -326,6 +343,14 @@ export function PartyLedgerPage() {
         }
       />
 
+      {(Number(balancesAsOfTo.advancePaid || 0) > 0 || Number(balancesAsOfTo.advanceReceived || 0) > 0) && (
+        <SectionPanel title="Unadjusted advances">
+          <div className="p-3 text-[13px]">
+            Paid advance: Rs. {formatPkr(balancesAsOfTo.advancePaid || 0)} · Received advance: Rs. {formatPkr(balancesAsOfTo.advanceReceived || 0)}
+            <p className="text-[var(--erp-muted)]">Use Adjust Advance to offset open bills for this party.</p>
+          </div>
+        </SectionPanel>
+      )}
       {/* Party Summary Strip */}
       <SectionPanel>
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-[12.5px]">

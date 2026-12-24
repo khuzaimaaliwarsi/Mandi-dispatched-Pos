@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
-import { sumBy, toFixed2 } from '@/domain/money';
+import { D, sumBy, toFixed2 } from '@/domain/money';
+import { registeredTripRoute, registeredTripsCostTotal } from '@/domain/registeredTripsPresentation.mjs';
 import { canStartTrip } from '@/domain/trips';
 import { getTripListLoad } from '@/domain/tripListLoad.mjs';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -53,8 +54,8 @@ export function TripsListPage() {
 
   const totals = useMemo(() => {
     return {
-      id: 'Total',
-      tripCost: formatPkr(toFixed2(sumBy(trips, (t) => t.totals.tripCost))),
+      id: 'Total (net)',
+      tripCost: formatPkr(registeredTripsCostTotal(trips)),
       netSaafiBikri: formatPkr(toFixed2(sumBy(trips, (t) => t.totals.netSaafiBikri))),
       tripPayable: formatPkr(toFixed2(sumBy(trips, (t) => t.totals.tripPayable))),
       tripReceivable: formatPkr(toFixed2(sumBy(trips, (t) => t.totals.tripReceivable))),
@@ -80,10 +81,20 @@ export function TripsListPage() {
     { accessorKey: 'date', header: 'Registered' },
     {
       id: 'loadedQty',
-      header: 'Loaded Qty',
+      header: 'Loaded / Store Qty',
       meta: { nowrap: true },
       cell: ({ row }) => {
-        const load = getTripListLoad(row.original);
+        const trip = row.original;
+        if (trip.status === 'At Store') {
+          const available = trip.storeAvailableKg;
+          if (available == null || available === '' || !Number.isFinite(Number(available))) return '—';
+          return (
+            <div className="font-medium whitespace-nowrap">
+              {Number(available).toLocaleString('en-PK', { maximumFractionDigits: 6 })} KG in store
+            </div>
+          );
+        }
+        const load = getTripListLoad(trip);
         if (!load) return '—';
         return (
           <div title={`${load.exactQuantity} × ${load.unitName}`}>
@@ -100,10 +111,10 @@ export function TripsListPage() {
         return (
           <div>
             <div className="font-medium whitespace-nowrap">
-              {t.from} → {t.to}
+              {registeredTripRoute(t)}
             </div>
             {t.status === 'At Store' && t.storeName && (
-              <div className="text-[11px] text-[var(--erp-muted)]">Store: {t.storeName}</div>
+              <div className="text-[11px] text-[var(--erp-muted)]">Store: {t.storeName} - Remaining {Number(t.storeAvailableKg || 0).toLocaleString('en-PK', { maximumFractionDigits: 3 })} KG</div>
             )}
             {t.dispatchDate && (
               <div className="text-[11px] text-[var(--erp-muted)]">
@@ -118,7 +129,9 @@ export function TripsListPage() {
       id: 'rd',
       header: 'RD',
       meta: { nowrap: true },
-      cell: ({ row }) => row.original.rd?.name || '—',
+      cell: ({ row }) => row.original.rdAllocations?.length
+        ? row.original.rdAllocations.map(rd => <div key={rd.rdPartyId}>{rd.name || 'RD'} · {D(rd.quantityKg).toFixed()} KG</div>)
+        : row.original.rd?.name || '—',
     },
     {
       accessorKey: 'status',
@@ -159,7 +172,7 @@ export function TripsListPage() {
             <Button size="sm" onClick={() => navigate(`/trips/${t.id}`)}>
               View Trip
             </Button>
-            {canStartTrip(t) && (
+            {canStartTrip(t) && (t.status !== 'At Store' || Number(t.storeAvailableKg) > 0) && (
               <Button size="sm" variant="primary" onClick={() => setDispatchTarget(t)}>
                 Start Trip
               </Button>
@@ -238,6 +251,11 @@ export function TripsListPage() {
             emptyDescription="Adjust your filters or click Add Trip to register a new trip."
             scrollLabel="Registered trips"
           />
+        )}
+        {!isLoading && trips.length > 0 && (
+          <p className="px-3 pb-2 text-[11px] text-[var(--erp-muted)]">
+            Total Trip Cost counts a store purchase and its allocated truck costs only once when both appear in this list. Individual Trip costs and supplier payables remain unchanged.
+          </p>
         )}
       </SectionPanel>
 

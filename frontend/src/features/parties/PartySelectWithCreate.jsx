@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
-import { Select } from '@/components/ui/select';
+import { PartySearchCombobox } from './PartySearchCombobox';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -96,24 +96,15 @@ export function PartySelectWithCreate({
 
   return (
     <div className="flex items-center gap-1.5 min-w-0">
-      <Select
+      <PartySearchCombobox
         id={id}
-        aria-label={ariaLabel || roleLabel}
-        value={value || ''}
-        onChange={(e) => {
-          const selected = parties.find((p) => p.id === e.target.value) || null;
-          onChange(e.target.value, selected);
-        }}
-        className="flex-1 min-w-0"
-      >
-        {allowEmpty && <option value="">{placeholder}</option>}
-        {parties.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-            {p.business ? ` — ${p.business}` : ''}
-          </option>
-        ))}
-      </Select>
+        ariaLabel={ariaLabel || ROLE_DISPLAY[role] || role || 'Party'}
+        placeholder={placeholder}
+        parties={parties}
+        value={value}
+        onChange={onChange}
+        allowEmpty={allowEmpty}
+      />
 
       <Button
         type="button"

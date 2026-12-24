@@ -20,7 +20,8 @@ export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
     driverPhone: draft.driverPhone || '',
     notes: draft.notes,
     rdPartyId: draft.rdId || null,
-    ...(draft.loadUnitId && draft.loadQuantity ? { tripLoad: { unitId: draft.loadUnitId, quantity: draft.loadQuantity } } : {}),
+    ...(draft.rdAllocations?.length ? { rdAllocations: draft.rdAllocations.map(({ rdPartyId, quantityKg }) => ({ rdPartyId, quantityKg })) } : {}),
+    ...(draft.loadUnitId && draft.loadQuantity ? { tripLoad: { unitId: draft.loadUnitId, quantity: draft.loadQuantity, ...(draft.bagCount ? { bagCount: Number(draft.bagCount) } : {}) } } : {}),
     position,
     dispatchDate: position === 'Dispatched' ? draft.dispatchDate : undefined,
     dispatchTime: position === 'Dispatched' ? draft.dispatchTime : undefined,
@@ -38,7 +39,7 @@ export function buildTripCreatePayload(draft, units, accounts, idempotencyKey) {
       }
       return {
         supplierId: g.supplierId || null, commodity: g.commodity, variety: g.variety,
-        supplierBillRef: g.billRef, unitId: matched[0].id,
+        supplierBillRef: g.billRef, lotNumber: g.lotNumber || '', unitId: matched[0].id,
         ...(hasWeightInput(g) ? { inputWeightKg: g.inputWeightKg } : { entryQty: g.entryQty }),
         entryRate: g.entryRate,
         paidAmount: g.paidAmount, cashBankAccountId: accountId(g.paymentAccount, g.paidAmount),

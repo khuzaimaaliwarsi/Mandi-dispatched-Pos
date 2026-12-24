@@ -179,7 +179,7 @@ export function SettingsPage() {
 
   const { data: units = [], isLoading: unitsLoading } = useQuery({
     queryKey: ['settings', 'units'],
-    queryFn: () => erpService.settings.getUnits(),
+    queryFn: () => erpService.settings.getUnits({ activeOnly: false }),
   });
 
   const { data: status, isLoading: statusLoading, isError: statusError, refetch: refetchStatus } = useQuery({
@@ -315,7 +315,7 @@ export function SettingsPage() {
               </tr>
             </thead>
             <tbody>
-              {units.filter((u) => u.active !== false && u.unit_kind !== 'PIECE').map((u) => {
+              {units.filter((u) => u.unit_kind !== 'PIECE').map((u) => {
                 const isEditing = editingUnitId === u.id;
                 return (
                   <tr key={u.id} className="border-b border-[var(--erp-border)]">
@@ -345,10 +345,16 @@ export function SettingsPage() {
                     </td>
                     <td className="px-3 py-2 text-[var(--erp-muted)]">
                       {u.system ? 'System base commodity unit' : 'Configurable bag size'}
+                      {u.active === false && <span className="ml-2 font-medium">(Inactive)</span>}
                     </td>
                     <td className="px-3 py-2 text-right">
                       {u.system ? (
                         <span className="text-[11.5px] text-[var(--erp-muted)]">Protected</span>
+                      ) : u.active === false ? (
+                        <Button size="sm" variant="primary" disabled={updateUnitMutation.isPending || deleteUnitMutation.isPending}
+                          onClick={() => updateUnitMutation.mutate({ id: u.id, payload: { active: true } })}>
+                          Restore
+                        </Button>
                       ) : isEditing ? (
                         <div className="inline-flex gap-1.5">
                           <Button
@@ -384,7 +390,7 @@ export function SettingsPage() {
                             variant="destructive"
                             onClick={() => deleteUnitMutation.mutate(u.id)}
                           >
-                            Delete
+                            Deactivate
                           </Button>
                         </div>
                       )}

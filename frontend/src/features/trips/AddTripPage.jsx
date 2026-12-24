@@ -7,7 +7,7 @@ import { buildTripCreatePayload } from '@/services/api/tripCreatePayload';
 import { D, add, mul, round2, sub, sumBy, toFixed2 } from '@/domain/money';
 import { calcPurchaseLine } from '@/domain/trips';
 import { brokerageModePatch, isManualBrokerage, resolveBrokeragePreview } from '@/domain/tripBrokerage.mjs';
-import { compactPurchaseDecimal, formatOperationalQuantity, formatPostedRate, hasWeightInput, resolveWeightPreview, suggestTripLoad, validPurchaseDecimal } from '@/domain/purchaseByWeight.mjs';
+import { compactPurchaseDecimal, formatOperationalQuantity, formatPostedRate, hasWeightInput, resolveWeightPreview, suggestStoreReceiptLoad, suggestTripLoad, validPurchaseDecimal } from '@/domain/purchaseByWeight.mjs';
 import { allocateFromLots } from '@/domain/inventory';
 import { todayKarachi } from '@/domain/dates';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -22,6 +22,7 @@ import { validContactPhone } from '@/lib/phone';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TripLoadFields, validTripLoad } from './TripLoadFields';
+import { RdAllocationFields } from './RdAllocationFields';
 import { formatPkr } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 
@@ -50,6 +51,9 @@ function createEmptyGoodLine(defaultUnit = { name: 'KG', kgPerUnit: 1 }) {
     billRef: '',
     commodity: '',
     variety: '',
+    lotNumber: '',
+    purchaseMode: 'WEIGHT',
+    entryQty: '',
     entryUnit: defaultUnit.name,
     kgPerUnit: defaultUnit.kgPerUnit,
     inputWeightKg: '',
@@ -101,8 +105,10 @@ function buildInitialDraft(existingTrip) {
       driver: '',
       driverPhone: '',
       rdId: '',
+      rdAllocations: [],
       loadUnitId: '',
       loadQuantity: '',
+      bagCount: '',
       notes: '',
       position: 'At Store',
       storeName: '',
@@ -125,8 +131,10 @@ function buildInitialDraft(existingTrip) {
     driver: existingTrip.driver || '',
     driverPhone: existingTrip.driverPhone || existingTrip.driver_phone || '',
     rdId: existingTrip.rd?.id || '',
+    rdAllocations: existingTrip.rd_allocations || [],
     loadUnitId: existingTrip.registered_load?.unitId || '',
     loadQuantity: existingTrip.registered_load?.quantity || '',
+    bagCount: existingTrip.registered_load?.bagCount || '',
     notes: existingTrip.notes || '',
     position:
       existingTrip.status === 'Dispatched' || existingTrip.status === 'Arrived'
@@ -245,9 +253,19 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   });
 
   const [draft, setDraft] = useState(initialDraft);
-  // Only suggest a load for new trips. Do not overwrite manually entered or historical loads.
+  // At Store receives the Step 01 purchase quantity. It cannot be overridden
+  // from Step 03, and is derived synchronously for validation and submission.
+  const autoStoreLoad = !isEdit && draft.position === 'At Store';
+  const storeReceiptLoad = useMemo(
+    () => autoStoreLoad ? suggestStoreReceiptLoad(draft.goods, units) : null,
+    [autoStoreLoad, draft.goods, units],
+  );
+  const registeredUnitId = autoStoreLoad ? (storeReceiptLoad?.unitId || '') : draft.loadUnitId;
+  const registeredQuantity = autoStoreLoad ? (storeReceiptLoad?.quantity || '') : draft.loadQuantity;
+  // Direct Dispatch retains its existing manually editable load suggestion.
+  // Existing posted trips retain their historical registered load.
   useEffect(() => {
-    if (isEdit || stepIndex < 2 || draft.loadManuallyEdited) return;
+    if (isEdit || draft.position === 'At Store' || stepIndex < 2 || draft.loadManuallyEdited) return;
     const suggestion = suggestTripLoad(draft.goods, units);
     const unitId = suggestion?.unitId || '';
     const quantity = suggestion?.quantity || '';
@@ -255,9 +273,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       if (prev.loadManuallyEdited || (prev.loadUnitId === unitId && prev.loadQuantity === quantity)) return prev;
       return { ...prev, loadUnitId: unitId, loadQuantity: quantity };
     });
-  }, [isEdit, stepIndex, draft.goods, draft.loadManuallyEdited, units]);
+  }, [isEdit, stepIndex, draft.goods, draft.position, draft.loadManuallyEdited, units]);
   const canEditLoad = !isEdit || ['Open', 'At Store'].includes(existingTrip.status);
-  const loadChanged = !isEdit || draft.loadUnitId !== (existingTrip.registered_load?.unitId || '') || draft.loadQuantity !== (existingTrip.registered_load?.quantity || '');
+  const loadChanged = !isEdit || draft.loadUnitId !== (existingTrip.registered_load?.unitId || '') || draft.loadQuantity !== (existingTrip.registered_load?.quantity || '') || String(draft.bagCount || '') !== String(existingTrip.registered_load?.bagCount || '');
   const [additionDate, setAdditionDate] = useState(() => todayKarachi());
   const stockAsOf = isEdit ? additionDate : draft.date;
   const { data: stockItems = [] } = useQuery({
@@ -509,7 +527,11 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
     }
 
     if (idx === 2) {
-      if (canEditLoad && loadChanged && (!validTripLoad(draft.loadUnitId, draft.loadQuantity) || !units.some(u => u.id === draft.loadUnitId))) {
+      if (autoStoreLoad && !storeReceiptLoad) {
+        setErrorMsg('Complete Step 01 purchase quantities and measurement units before receiving stock at store.');
+        return false;
+      }
+      if (canEditLoad && (autoStoreLoad || loadChanged) && (!validTripLoad(registeredUnitId, registeredQuantity) || !units.some(u => u.id === registeredUnitId))) {
         setErrorMsg('Select a measurement unit and enter a positive trip quantity (up to 6 decimals).');
         return false;
       }
@@ -619,6 +641,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
     const payload = {
       ...draft,
+      // Save the same auto-filled At Store values shown in Step 03 / Summary.
+      loadUnitId: registeredUnitId,
+      loadQuantity: registeredQuantity,
       goods: draft.goods.filter(g => !isEdit || !g.id).map((g) => {
         const calc = calcPurchaseLine(g);
         const paidAmount =
@@ -658,7 +683,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
         saveMutation.mutate({
           truckRegistration: draft.truck.trim(), originCity: draft.from.trim(), destinationCity: draft.to.trim(),
           driver: draft.driver || '', driverPhone: draft.driverPhone || '', notes: draft.notes || '',
-          rdPartyId: draft.rdId || null, version: existingTrip.version,
+          rdPartyId: draft.rdId || null, rdAllocations: prepared.rdAllocations || [], version: existingTrip.version,
           ...(canEditLoad && loadChanged && prepared.tripLoad ? { tripLoad: prepared.tripLoad } : {}),
           idempotencyKey: createRequestKey,
           ...(goods.length || expenses.length || bardanaItems.length ? { additions: { effectiveDate: additionDate, goods, expenses, bardanaItems } } : {}),
@@ -817,18 +842,36 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                       />
                     </div>
                     <div>
-                      <Label>Variety / Bill Ref</Label>
-                      <Input
-                        value={g.billRef}
-                        onChange={(e) => updateGoodLine(idx, { billRef: e.target.value })}
-                        placeholder="Supplier bill / lot ref"
-                      />
+                      <Label>Variety</Label>
+                      <Input value={g.variety || ''} maxLength={120} onChange={(e) => updateGoodLine(idx, { variety: e.target.value })} placeholder="e.g. Red / White" />
+                    </div>
+                    <div>
+                      <Label>Lot No.</Label>
+                      <Input value={g.lotNumber || ''} maxLength={80} onChange={(e) => updateGoodLine(idx, { lotNumber: e.target.value })} placeholder="Enter lot no." />
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <Label>Supplier Bill Ref</Label>
+                      <Input value={g.billRef || ''} onChange={(e) => updateGoodLine(idx, { billRef: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Purchase Mode</Label>
+                      <Select disabled={isEdit && Boolean(g.id)} value={g.purchaseMode || (hasWeightInput(g) ? 'WEIGHT' : 'BAGS')} onChange={(e) => {
+                        const mode = e.target.value;
+                        const unit = mode === 'BAGS' ? units.find(u => u.active !== false && u.unit_kind === 'BAG') : units.find(u => u.active !== false && u.unit_kind === 'KG');
+                        if (!unit) { setErrorMsg('Create an active measurement unit for this mode first.'); return; }
+                        updateGoodLine(idx, { purchaseMode: mode, inputWeightKg: mode === 'WEIGHT' ? '' : null, entryQty: '', entryRate: '', entryUnit: unit.name, kgPerUnit: unit.kgPerUnit });
+                      }}>
+                        <option value="WEIGHT">Weight</option>
+                        <option value="BAGS">Bags</option>
+                      </Select>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                     <div>
-                      <Label>{hasWeightInput(g) ? 'Total Weight (KG) *' : 'Quantity (Units)'}</Label>
+                      <Label>{hasWeightInput(g) ? 'Total Weight (KG) *' : 'Total Bags *'}</Label>
                       <Input
                         type="number"
                         min="0.000001"
@@ -850,7 +893,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                           });
                         }}
                       >
-                        {units.map((u) => (
+                        {units.filter(u => (g.purchaseMode || (hasWeightInput(g) ? 'WEIGHT' : 'BAGS')) !== 'BAGS' || u.unit_kind === 'BAG').map((u) => (
                           <option key={u.id} value={u.name}>
                             {u.name} ({compactPurchaseDecimal(u.kgPerUnit)} KG)
                           </option>
@@ -1279,12 +1322,23 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
               </div>
             </div>
 
-            <TripLoadFields prefix="registered-load" units={units} unitId={draft.loadUnitId} quantity={draft.loadQuantity}
-              savedLoad={existingTrip?.registered_load} disabled={!canEditLoad} required={!isEdit}
-              roundedPreview={!isEdit && !draft.loadManuallyEdited}
-              onChange={({ unitId, quantity }) => setDraft(p => ({ ...p, loadUnitId: unitId, loadQuantity: quantity, loadManuallyEdited: true }))} />
+            <TripLoadFields prefix="registered-load" units={units} unitId={registeredUnitId} quantity={registeredQuantity}
+              bagCount={draft.bagCount} bagsDisabled={!canEditLoad} savedLoad={existingTrip?.registered_load} disabled={!canEditLoad || autoStoreLoad} required={!isEdit}
+              roundedPreview={!isEdit && !draft.loadManuallyEdited && !autoStoreLoad}
+              onChange={({ unitId, quantity, bagCount }) => {
+                setDraft(p => ({ ...p, ...(!autoStoreLoad ? { loadUnitId: unitId, loadQuantity: quantity, loadManuallyEdited: true } : {}), bagCount }));
+              }} />
+            {autoStoreLoad && (
+              <p className="text-[11px] text-[var(--erp-muted)]">
+                {storeReceiptLoad
+                  ? `Auto-filled from Step 01 purchase (${storeReceiptLoad.weightKg} KG). To change this store receipt, edit the purchase quantity or unit in Step 01.`
+                  : 'Complete Step 01 purchase quantities and units to automatically fill the store receipt.'}
+              </p>
+            )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <RdAllocationFields initialRdId={draft.rdId} value={draft.rdAllocations} disabled={isEdit && Boolean(existingTrip.sales?.length)}
+              onChange={(rows) => setDraft(p => ({ ...p, rdAllocations: rows, rdId: rows[0]?.rdPartyId || '' }))} />
+            {!draft.rdAllocations?.length && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <Label>RD (Destination Selling Party)</Label>
                 <fieldset disabled={isEdit && Boolean(existingTrip.sales?.length)} className="m-0 min-w-0 border-0 p-0">
@@ -1296,6 +1350,8 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                   />
                 </fieldset>
               </div>
+            </div>}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <Label>Trip Notes</Label>
                 <Input
@@ -1674,8 +1730,8 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                   <tr className="border-b border-[var(--erp-border)]">
                     <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Registered Load</td>
                     <td className="px-3.5 py-2.5 text-right font-medium">
-                      {validTripLoad(draft.loadUnitId, draft.loadQuantity)
-                        ? `${!isEdit && !draft.loadManuallyEdited ? formatOperationalQuantity(draft.loadQuantity) : draft.loadQuantity} × ${units.find((unit) => unit.id === draft.loadUnitId)?.name || existingTrip?.registered_load?.unitName || 'Unit'}`
+                      {validTripLoad(registeredUnitId, registeredQuantity)
+                        ? `${!isEdit && !draft.loadManuallyEdited ? formatOperationalQuantity(registeredQuantity) : registeredQuantity} × ${units.find((unit) => unit.id === registeredUnitId)?.name || existingTrip?.registered_load?.unitName || 'Unit'}`
                         : '—'}
                     </td>
                   </tr>

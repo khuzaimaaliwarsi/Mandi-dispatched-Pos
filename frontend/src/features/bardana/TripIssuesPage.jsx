@@ -213,7 +213,7 @@ export function TripIssuesPage() {
                 <option value="">Select trip...</option>
                 {openTrips.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.id} · {t.truck} ({t.status})
+                    {t.code || t.display_code || t.displayCode || 'Trip'} · {t.truck} ({t.status})
                   </option>
                 ))}
               </Select>

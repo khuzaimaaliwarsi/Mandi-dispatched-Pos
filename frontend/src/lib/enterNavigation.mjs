@@ -19,56 +19,50 @@ function isField(element) {
     !element.matches(':disabled') && isVisible(element);
 }
 
+// Shared by the global Enter handler and searchable party comboboxes.
+// Focus only; never click or submit payment/save actions.
+export function focusNextEnterField(target) {
+  if (!target || !isField(target)) return false;
+  const scope = target.form || target.closest('[data-enter-navigation]');
+  if (!scope) return false;
+  const fields = Array.from(scope.querySelectorAll(fieldSelector))
+    .filter((field) => isField(field) && (target.form ? field.form === target.form :
+      !field.form && field.closest('[data-enter-navigation]') === scope));
+  const index = fields.indexOf(target);
+  if (index < 0) return false;
+  const next = fields[index + 1];
+  if (next) { next.focus(); return true; }
+  const action = scope.querySelector('[data-enter-next]') ||
+    (target.form && Array.from(scope.querySelectorAll('button[type="submit"], input[type="submit"]'))
+      .find((button) => !button.disabled && isVisible(button)));
+  if (action && !action.disabled && isVisible(action)) { action.focus(); return true; }
+  return false;
+}
+
 export function handleEnterNavigation(event) {
   if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing ||
       event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const target = event.target;
   if (!target?.matches?.(fieldSelector) || !isField(target)) return;
   if (target.tagName === 'SELECT') {
-    // Let the browser confirm an option while its picker is open.
     let pickerOpen = false;
     try { pickerOpen = target.matches(':open'); } catch { /* Older browsers */ }
     if (pickerOpen) return;
-    if (openedSelects.has(target)) {
-      openedSelects.delete(target);
-      // Continue to the next field below.
-    } else {
+    if (openedSelects.has(target)) openedSelects.delete(target);
+    else {
       if (typeof target.showPicker === 'function') {
-        try {
-          target.showPicker();
-          openedSelects.add(target);
-          event.preventDefault();
-        } catch {
-          // Retain native keyboard behavior when the picker is unavailable.
-        }
+        try { target.showPicker(); openedSelects.add(target); event.preventDefault(); }
+        catch { /* Native keyboard fallback */ }
       }
       return;
     }
   }
-  // Preserve multiline editing and native search/navigation shortcuts.
   if (target.tagName === 'TEXTAREA' || target.type === 'search' ||
       target.closest('[data-enter-navigation="off"], [role="combobox"]') ||
       target.getAttribute('aria-expanded') === 'true') return;
-
-  const scope = target.form || target.closest('[data-enter-navigation]');
-  if (!scope) return;
-  const fields = Array.from(scope.querySelectorAll(fieldSelector))
-    .filter((field) => isField(field) && (target.form ? field.form === target.form :
-      !field.form && field.closest('[data-enter-navigation]') === scope));
-  const index = fields.indexOf(target);
-  if (index < 0) return;
-  const next = fields[index + 1];
-  if (next) {
-    event.preventDefault();
-    next.focus();
-    return;
-  }
-  // Prevent the browser's implicit submission from the last field.
+  if (!target.form && !target.closest('[data-enter-navigation]')) return;
   event.preventDefault();
-  const action = scope.querySelector('[data-enter-next]') ||
-    (target.form && Array.from(scope.querySelectorAll('button[type="submit"], input[type="submit"]'))
-      .find((button) => !button.disabled && isVisible(button)));
-  if (action && !action.disabled && isVisible(action)) action.focus();
+  focusNextEnterField(target);
 }
 
 export function installEnterNavigation(documentObject) {

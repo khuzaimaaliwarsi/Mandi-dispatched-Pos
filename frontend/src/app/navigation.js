@@ -45,6 +45,7 @@ export const NAV_TREE = [
     icon: 'fi-rr-book-alt',
     children: [
       { id: 'all-ledgers', label: 'All Party Ledgers', path: '/ledgers' },
+      { id: 'store-ledger', label: 'Store Ledger', path: '/ledgers/stores' },
       ...LEDGER_ROLES.map((role) => ({
         id: `ledger-${role.slug}`,
         label: `${role.label} Ledger`,

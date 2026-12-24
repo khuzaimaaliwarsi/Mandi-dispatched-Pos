@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PartySelectWithCreate } from '@/features/parties/PartySelectWithCreate';
 import { TripLoadFields, validTripLoad } from './TripLoadFields';
+import { StoreStartTripDialog } from './StoreStartTripDialog';
 
 function StartTripDialogInner({ trip, onOpenChange }) {
   const queryClient = useQueryClient();
@@ -17,7 +18,7 @@ function StartTripDialogInner({ trip, onOpenChange }) {
   });
   const [dispatchTime, setDispatchTime] = useState('09:00');
   const [errorMsg, setErrorMsg] = useState('');
-  const [load, setLoad] = useState(() => ({ unitId: trip.registered_load?.unitId || '', quantity: trip.registered_load?.quantity || '' }));
+  const [load, setLoad] = useState(() => ({ unitId: trip.registered_load?.unitId || '', quantity: trip.registered_load?.quantity || '', bagCount: trip.registered_load?.bagCount || '' }));
   const [rdId, setRdId] = useState(trip.rd?.id || trip.rd_party_id || '');
   const { data: units = [], isLoading: unitsLoading } = useQuery({
     queryKey: ['settings', 'units', 'commodity-active'],
@@ -99,7 +100,7 @@ function StartTripDialogInner({ trip, onOpenChange }) {
           </div>
         </div>
 
-        <TripLoadFields prefix="dispatch-load" units={units} unitId={load.unitId} quantity={load.quantity}
+        <TripLoadFields prefix="dispatch-load" bagCount={load.bagCount} units={units} unitId={load.unitId} quantity={load.quantity}
           savedLoad={trip.registered_load} onChange={setLoad} />
         <div>
           <Label htmlFor="dispatch-rd">RD (Destination Selling Party)</Label>
@@ -123,5 +124,7 @@ function StartTripDialogInner({ trip, onOpenChange }) {
 
 export function StartTripDialog({ trip, open, onOpenChange }) {
   if (!open || !trip) return null;
-  return <StartTripDialogInner key={trip.id} trip={trip} onOpenChange={onOpenChange} />;
+  return trip.status === 'At Store'
+    ? <StoreStartTripDialog key={trip.id} trip={trip} onOpenChange={onOpenChange} />
+    : <StartTripDialogInner key={trip.id} trip={trip} onOpenChange={onOpenChange} />;
 }

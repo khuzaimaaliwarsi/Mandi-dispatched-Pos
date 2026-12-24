@@ -26,6 +26,7 @@ export function SaafiBikriPage() {
   const [saleDate, setSaleDate] = useState(() => todayKarachi());
   const [soldKg, setSoldKg] = useState('');
   const [amount, setAmount] = useState('');
+  const [selectedRd, setSelectedRd] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [attachError, setAttachError] = useState('');
 
@@ -115,7 +116,7 @@ export function SaafiBikriPage() {
     );
   }
 
-  if (!trip.rd?.name) {
+  if (!trip.rd?.name && !trip.rdAllocations?.length) {
     return (
       <SectionPanel title={`Saafi Bikri — ${trip.code || trip.display_code || trip.id}`}>
         <p className="text-[13px] text-[var(--erp-muted)]">
@@ -143,6 +144,10 @@ export function SaafiBikriPage() {
       setErrorMsg('Enter a positive Saafi Bikri amount (PKR).');
       return;
     }
+    if (trip.rdAllocations?.length && kgNum === null) {
+      setErrorMsg('Enter sold KG for the selected RD.');
+      return;
+    }
     if (kgNum !== null && (!Number.isFinite(kgNum) || kgNum <= 0)) {
       setErrorMsg('Sold weight (KG) must be positive if entered.');
       return;
@@ -157,6 +162,7 @@ export function SaafiBikriPage() {
       effectiveDate: saleDate,
       amount: toFixed2(amtNum),
       soldKg: kgNum,
+      ...(selectedRd ? { rdPartyId: selectedRd } : {}),
       confirmArrival: true,
       receiveAfter,
     });
@@ -184,6 +190,8 @@ export function SaafiBikriPage() {
     };
     reader.readAsDataURL(file);
   };
+
+  const totals = trip.totals;
 
   const salesRows = (trip.sales || []).map((s, idx) => {
     const rec = sumBy(s.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
@@ -214,10 +222,22 @@ export function SaafiBikriPage() {
     { accessorKey: 'serial', header: '#' },
     { accessorKey: 'saleDate', header: 'Sale date' },
     {
+      accessorKey: 'rd_name_snapshot',
+      header: 'RD',
+      cell: ({ row }) => row.original.rd_name_snapshot || trip.rd?.name || '—',
+    },
+    {
       accessorKey: 'soldKg',
       header: 'Sold weight (optional)',
       meta: { numeric: true },
-      cell: ({ row }) => (row.original.soldKg ? `${row.original.soldKg} KG` : '—'),
+      cell: ({ row }) => {
+        const kg = row.original.soldKg;
+        if (kg == null || kg === '') return '—';
+        const value = Number(kg);
+        return Number.isFinite(value)
+          ? `${value.toLocaleString('en-PK', { maximumFractionDigits: 6 })} KG`
+          : '—';
+      },
     },
     {
       accessorKey: 'net',
@@ -261,7 +281,7 @@ export function SaafiBikriPage() {
                     direction: 'RECEIPT',
                     scope: { type: 'SINGLE', sourceDocumentId: row.original.id },
                     title: `Receive RD Payment — ${trip.code || trip.display_code || trip.id}`,
-                    subtitle: `${trip.rd.name} · Sale #${row.original.serial}`,
+                    subtitle: `${row.original.rd_name_snapshot || trip.rd?.name || 'RD'} · Sale #${row.original.serial}`,
                   })
                 }
               >
@@ -274,7 +294,6 @@ export function SaafiBikriPage() {
     },
   ];
 
-  const totals = trip.totals;
   const hasAnyReceivable = Number(totals.tripReceivable) > 0.005;
 
   return (
@@ -295,11 +314,11 @@ export function SaafiBikriPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3 rounded-[6px] border border-[var(--erp-border)] bg-[#fafbfd] mb-4">
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">RD account</div>
-            <div className="font-semibold text-[13px]">{trip.rd.name}</div>
+            <div className="font-semibold text-[13px]">{trip.rd?.name || 'Multiple RDs'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Business</div>
-            <div className="font-semibold text-[13px]">{trip.rd.business || '—'}</div>
+            <div className="font-semibold text-[13px]">{trip.rd?.business || '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Route</div>
@@ -329,6 +348,13 @@ export function SaafiBikriPage() {
             className="space-y-3"
           >
             <h3 className="text-[14px] font-semibold text-[var(--erp-ink)]">Add sale update</h3>
+            {Boolean(trip.rdAllocations?.length) && <div>
+              <Label htmlFor="saafi-rd">RD account *</Label>
+              <select id="saafi-rd" className="w-full rounded border p-2" required value={selectedRd || trip.rdAllocations[0].rdPartyId}
+                onChange={e => setSelectedRd(e.target.value)}>
+                {trip.rdAllocations.map(a => <option key={a.rdPartyId} value={a.rdPartyId}>{a.name} · {a.quantityKg} KG allocated</option>)}
+              </select>
+            </div>}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <Label htmlFor="saafi-date">Sale date *</Label>
@@ -397,7 +423,7 @@ export function SaafiBikriPage() {
             <Button size="sm" onClick={() => setPaymentsOpen(true)}>
               See All Payments
             </Button>
-            {hasAnyReceivable && (
+            {hasAnyReceivable && (trip.rdAllocations?.length || 0) <= 1 && (
               <Button
                 size="sm"
                 variant="primary"
@@ -406,7 +432,7 @@ export function SaafiBikriPage() {
                     direction: 'RECEIPT',
                     scope: { type: 'TRIP', tripId: trip.id },
                     title: `Receive All — ${trip.code || trip.display_code || trip.id}`,
-                    subtitle: `${trip.rd.name} · Trip-scoped oldest-first / manual allocation`,
+                    subtitle: `${trip.rd?.name || 'RD'} · Trip-scoped oldest-first / manual allocation`,
                   })
                 }
               >
@@ -530,6 +556,7 @@ export function SaafiBikriPage() {
             effectiveDate: saleDate,
             amount: toFixed2(Number(amount)),
             soldKg: soldKg === '' ? null : Number(soldKg),
+            ...(selectedRd ? { rdPartyId: selectedRd } : {}),
             confirmArrival: true,
             receiveAfter,
           });
@@ -549,12 +576,12 @@ export function SaafiBikriPage() {
         totals={totals}
         open={paymentsOpen}
         onOpenChange={setPaymentsOpen}
-        onReceiveAll={() =>
+        onReceiveAll={(trip.rdAllocations?.length || 0) > 1 ? undefined : () =>
           setSettlementConfig({
             direction: 'RECEIPT',
             scope: { type: 'TRIP', tripId: trip.id },
             title: `Receive All — ${trip.code || trip.display_code || trip.id}`,
-            subtitle: `${trip.rd.name} · Trip-scoped oldest-first / manual allocation`,
+            subtitle: `${trip.rd?.name || 'RD'} · Trip-scoped oldest-first / manual allocation`,
           })
         }
       />

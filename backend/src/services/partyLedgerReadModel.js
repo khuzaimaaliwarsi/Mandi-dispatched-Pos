@@ -29,9 +29,13 @@ export function summarizeParty(rows, to) {
     for (const r of included) {
         const amount = cents(r.amount);
         if (r.action === 'ORIGIN') {
-            if (opening(r)) open += sign(r) * amount;
+            if (r.obligation_kind === 'PARTY_ADVANCE_PAID') paid += amount;
+            else if (r.obligation_kind === 'PARTY_ADVANCE_RECEIVED') received += amount;
+            else if (opening(r)) open += sign(r) * amount;
             else if (r.obligation_kind === 'SUPPLIER_REFUND') returns += amount;
             else gross += amount;
+        } else if (r.action === 'ADVANCE_APPLY') {
+            // Adjustment has no cash or sales/return effect.
         } else if (r.action === 'CREDIT' || r.action === 'CREDIT_REVERSAL') {
             returns += r.action === 'CREDIT' ? amount : -amount;
         } else if (r.action === 'REFUND') {
@@ -44,7 +48,14 @@ export function summarizeParty(rows, to) {
         }
     }
     for (const v of d.values()) { if (v.direction === 'AR') ar += v.amount; else ap += v.amount; }
-    return { openingBalance: money(open), openingLabel: label(open), grossBilled: money(gross), returnsTotal: money(returns), totalBilled: money(gross-returns), totalPaid: money(paid), grossReceived: money(received), refundPaid: money(refunds), totalReceived: money(received-refunds), receivable: money(ar), payable: money(ap), net: money(ar-ap), outstandingLabel: label(ar-ap) };
+    let advancePaid = zero, advanceReceived = zero;
+    for (const r of included) {
+        if (r.action !== 'ORIGIN') continue;
+        const balance = d.get(r.obligation_id)?.amount ?? zero;
+        if (r.obligation_kind === 'PARTY_ADVANCE_PAID') advancePaid += balance;
+        if (r.obligation_kind === 'PARTY_ADVANCE_RECEIVED') advanceReceived += balance;
+    }
+    return { advancePaid: money(advancePaid), advanceReceived: money(advanceReceived), openingBalance: money(open), openingLabel: label(open), grossBilled: money(gross), returnsTotal: money(returns), totalBilled: money(gross-returns), totalPaid: money(paid), grossReceived: money(received), refundPaid: money(refunds), totalReceived: money(received-refunds), receivable: money(ar), payable: money(ap), net: money(ar-ap), outstandingLabel: label(ar-ap) };
 }
 export function buildStatement(party, rows, {from = '', to, currentDate}) {
     const balances = summarizeParty(rows, to);
@@ -74,12 +85,13 @@ export function buildStatement(party, rows, {from = '', to, currentDate}) {
 export function paymentHistory(rows, to) {
     const result = new Map();
     for (const r of byDate(rows,to)) {
-        if (!['SETTLEMENT','REVERSAL','REFUND'].includes(r.action)) continue;
+        const advance = r.action === 'ORIGIN' && ['PARTY_ADVANCE_PAID','PARTY_ADVANCE_RECEIVED'].includes(r.obligation_kind);
+        if (!advance && !['SETTLEMENT','REVERSAL','REFUND'].includes(r.action)) continue;
         const id = r.voucher_id || r.document_id;
         const v = result.get(id) || {date:r.date, voucher:id, displayVoucher:r.voucher_code || r.display_code, account:r.account_name || '', bills:new Set(), paid:zero, received:zero};
         v.bills.add(r.source_code);
         const amt = cents(r.amount) * (r.action === 'REVERSAL' ? -1n : 1n);
-        if (r.action === 'REFUND' || r.direction === 'AP') v.paid += amt; else v.received += amt;
+        if (advance ? r.obligation_kind === 'PARTY_ADVANCE_PAID' : r.action === 'REFUND' || r.direction === 'AP') v.paid += amt; else v.received += amt;
         result.set(id,v);
     }
     return [...result.values()].map(v=>({...v,bills:[...v.bills],paid:money(v.paid),received:money(v.received)}));
@@ -102,7 +114,7 @@ export async function loadLedgerRows(db, partyIds) {
         WHERE a.allocation_kind IN ('SETTLEMENT','REVERSAL')
         UNION ALL
         SELECT o.party_id,o.id,o.trip_id,o.direction,o.obligation_kind,o.source_document_id,o.source_code,e.id,e.effective_date,e.posting_seq,c.id,d.id,d.display_code,
-            CASE WHEN c.reversal_of_credit_id IS NULL THEN 'CREDIT' ELSE 'CREDIT_REVERSAL' END,c.amount,c.reason,NULL,NULL,NULL
+            CASE WHEN e.event_kind='PARTY_ADVANCE_APPLICATION' THEN 'ADVANCE_APPLY' WHEN c.reversal_of_credit_id IS NULL THEN 'CREDIT' ELSE 'CREDIT_REVERSAL' END,c.amount,c.reason,NULL,NULL,NULL
         FROM obs o JOIN public.obligation_credits c ON c.obligation_id=o.id JOIN public.posting_events e ON e.id=c.credit_event_id JOIN public.business_documents d ON d.id=e.document_id
         UNION ALL
         SELECT v.party_id,NULL,sv.trip_id,'AR','SALE_REFUND',COALESCE(sv.invoice_id,sv.trip_id),src.display_code,e.id,e.effective_date,e.posting_seq,sv.document_id,d.id,d.display_code,

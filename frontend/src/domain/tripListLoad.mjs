@@ -14,6 +14,10 @@ function shortUnitLabel(unitName, quantity) {
 // Actual dispatch snapshot only. Never substitute registered or purchased quantity.
 export function getTripListLoad(trip) {
     if (!['Dispatched', 'Arrived', 'Closed'].includes(trip?.status)) return null;
+    if (trip.storeDispatch) {
+        const bags = trip.storeDispatch.actualLoadedBags;
+        return { exactQuantity: String(bags), unitName: 'Bags (actual)', text: `${bags} Bags (actual)` };
+    }
     const load = trip.dispatch_load;
     if (!load || !validPurchaseDecimal(load.quantity) || typeof load.unitName !== 'string' || !load.unitName.trim()) return null;
     const unitName = load.unitName.trim();
