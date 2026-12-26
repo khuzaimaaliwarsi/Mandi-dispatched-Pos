@@ -1,3 +1,4 @@
+import { liquidityPartyName, liquidityPartyJoins } from './liquidityParty.js';
 import { D, toFixed2 } from '../utils/money.js';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { nextDocumentCode } from './sequenceService.js';
@@ -303,13 +304,14 @@ export async function getCashBankStatement(dbPool, { accountId, from = '1900-01-
          FROM public.cash_bank_accounts c
          LEFT JOIN LATERAL (
              SELECT l.id, e.effective_date::text AS date, e.posting_seq, l.line_number,
-                 d.display_code, j.entry_kind, p.name AS party, l.narration,
+                 d.display_code, j.entry_kind, ${liquidityPartyName} AS party, l.narration,
                  l.debit, l.credit
              FROM public.journal_lines l
              JOIN public.journal_entries j ON j.id = l.journal_entry_id AND j.sealed = TRUE
              JOIN public.posting_events e ON e.id = j.posting_event_id
              JOIN public.business_documents d ON d.id = e.document_id
              LEFT JOIN public.parties p ON p.id = l.party_id
+             ${liquidityPartyJoins}
              WHERE l.chart_account_id = c.chart_account_id AND e.effective_date <= $2::date
          ) x ON TRUE
          WHERE c.id = $1
