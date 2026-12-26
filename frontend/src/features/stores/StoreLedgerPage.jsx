@@ -23,11 +23,19 @@ export function StoreLedgerDirectory() {
   });
   const filtered = stores.filter(s => [s.name, s.location].some(v => String(v || '').toLowerCase().includes(search.toLowerCase().trim())));
   const total = filtered.reduce((n, s) => n + kgUnits(s.held_weight_kg), 0n);
+  const sumField = key => kgString(filtered.reduce((n, s) => n + kgUnits(s[key]), 0n));
   const columns = [
     { accessorKey: 'name', header: 'Store', cell: ({ row }) => <Button onClick={() => navigate('/ledgers/stores/' + row.original.id)}>{row.original.name}</Button> },
     { accessorKey: 'location', header: 'Location', cell: ({ row }) => row.original.location || '—' },
+    ...[['truck_numbers','Truck No'],['lot_numbers','Lot No'],['commodities','Commodity'],['varieties','Variety']].map(([key, header]) => ({
+      accessorKey: key, header, cell: ({ row }) => key === 'truck_numbers' && row.original[key]
+        ? <div>{row.original[key].split(',').map(truck => <div key={truck.trim()}>{truck.trim()}</div>)}</div>
+        : row.original[key] || '—'
+    })),
     { accessorKey: 'held_trip_count', header: 'Held Trips', meta: { numeric: true } },
-    { accessorKey: 'held_weight_kg', header: 'Available Stock', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.held_weight_kg) },
+    { accessorKey: 'stock_in_kg', header: 'Stock In', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.stock_in_kg) },
+    { accessorKey: 'truck_out_kg', header: 'Truck Out', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.truck_out_kg) },
+    { accessorKey: 'held_weight_kg', header: 'Remaining Stock', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.held_weight_kg) },
     { id: 'action', header: 'Action', meta: { headerClassName: 'pl-20', cellClassName: 'pl-20' }, cell: ({ row }) => <Button size="sm" variant="primary" onClick={() => navigate('/ledgers/stores/' + row.original.id)}>Ledger</Button> }
   ];
   return <div>
@@ -39,7 +47,7 @@ export function StoreLedgerDirectory() {
       {isPending ? <LoadingState label="Loading stores..." /> : isError ?
         <div className="p-4" role="alert">{error?.message} <Button onClick={() => refetch()}>Retry</Button></div> :
         <DataTable columns={columns} data={filtered} getRowId={r => r.id}
-          totalsRow={filtered.length ? { name: 'Total', held_weight_kg: formatKg(kgString(total)) } : null}
+          totalsRow={filtered.length ? { name: 'Total', stock_in_kg: formatKg(sumField('stock_in_kg')), truck_out_kg: formatKg(sumField('truck_out_kg')), held_weight_kg: formatKg(kgString(total)) } : null}
           emptyTitle="No stores found" scrollLabel="Store ledger directory" />}
     </SectionPanel>
   </div>;
@@ -65,12 +73,12 @@ export function StoreLedgerStatement() {
       orientation: 'landscape', periodLabel: (range.from || 'All') + ' to ' + (range.to || 'All'),
       summaryItems: [{ label: 'Store', value: store.name }, { label: 'Location', value: store.location || '—' },
         { label: 'Closing stock', value: formatKg(statement.closing) }],
-      headers: ['Date','Reference','Trip / Lot','Commodity','Truck','In KG','Out KG','Balance KG'],
-      rows: [['—','—','—','Opening balance','—',0,0,Number(statement.opening)],
-        ...statement.rows.map(r => [r.date,r.reference,r.source_trip_code + ' / ' + (r.lot_number || '—'),
-          r.commodity,r.truck_registration || '—',Number(r.in_kg),Number(r.out_kg),Number(r.balance)])],
-      totalsRow: ['Total','','','Closing balance','',Number(statement.received),Number(statement.dispatched),Number(statement.closing)],
-      numericColumns: [5,6,7], footnote: 'Stock movements in date and posting order. Quantities in KG.'
+      headers: ['Date','Reference','Source Trip','Lot No','Commodity','Variety','Truck No','In KG','Out KG','Balance KG'],
+      rows: [['—','—','—','—','Opening balance','—','—',0,0,Number(statement.opening)],
+        ...statement.rows.map(r => [r.date,r.reference,r.source_trip_code,r.lot_number || '—',
+          r.commodity,r.variety || '—',r.truck_registration || '—',Number(r.in_kg),Number(r.out_kg),Number(r.balance)])],
+      totalsRow: ['Total','','','','Closing balance','','',Number(statement.received),Number(statement.dispatched),Number(statement.closing)],
+      numericColumns: [7,8,9], footnote: 'Stock movements in date and posting order. Quantities in KG.'
     };
   }, [store, statement, range, isPending, isError]);
   const { handlePrint, handleExportXlsx } = usePrintableReport(printSpec);
@@ -78,9 +86,11 @@ export function StoreLedgerStatement() {
     { accessorKey: 'date', header: 'Date' },
     { accessorKey: 'reference', header: 'Reference' },
     { accessorKey: 'movement_type', header: 'Type', cell: ({ row }) => row.original.movement_type === 'STOCK_IN' ? 'Stock In' : 'Truck Out' },
-    { accessorKey: 'source_trip_code', header: 'Trip / Lot', cell: ({ row }) => row.original.source_trip_code + ' / ' + (row.original.lot_number || '—') },
+    { accessorKey: 'source_trip_code', header: 'Source Trip' },
+    { accessorKey: 'lot_number', header: 'Lot No', cell: ({ row }) => row.original.lot_number || '—' },
     { accessorKey: 'commodity', header: 'Commodity' },
-    { accessorKey: 'truck_registration', header: 'Truck', cell: ({ row }) => row.original.truck_registration || '—' },
+    { accessorKey: 'variety', header: 'Variety', cell: ({ row }) => row.original.variety || '—' },
+    { accessorKey: 'truck_registration', header: 'Truck No', cell: ({ row }) => row.original.truck_registration || '—' },
     ...[['in_kg','In KG'],['out_kg','Out KG'],['balance','Balance KG']].map(([key, header]) => ({
       id: key, header, meta: { numeric: true }, cell: ({ row }) => formatKg(row.original[key])
     }))
@@ -91,7 +101,7 @@ export function StoreLedgerStatement() {
   const rows = statement ? [{ id: 'opening', date: '—', reference: '—', source_trip_code: 'Opening balance', movement_type: '', commodity: '—', in_kg: '0', out_kg: '0', balance: statement.opening }, ...statement.rows] : [];
   // Opening row has a separate label in the Type column.
   columns[2].cell = ({ row }) => row.original.id === 'opening' ? 'Balance forward' : row.original.movement_type === 'STOCK_IN' ? 'Stock In' : 'Truck Out';
-  columns[3].cell = ({ row }) => row.original.id === 'opening' ? '—' : row.original.source_trip_code + ' / ' + (row.original.lot_number || '—');
+  columns[3].cell = ({ row }) => row.original.id === 'opening' ? '—' : row.original.source_trip_code;
   return <div>
     <PageHeader title={store.name} description={'Store ledger · ' + (store.location || 'Stock statement')}
       actions={<><Button onClick={handleExportXlsx} disabled={!printSpec}>Excel (.xlsx)</Button>
