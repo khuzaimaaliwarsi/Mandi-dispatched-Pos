@@ -29,6 +29,8 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
   const [rdId, setRdId] = useState(trip.rd?.id || trip.rd_party_id || '');
   const [allocations, setAllocations] = useState(() => (trip.rd_allocations || []).map(a => ({ ...a })));
   const [error, setError] = useState('');
+  const [receivedBags, setReceivedBags] = useState('');
+  const [countKey, setCountKey] = useState(() => crypto.randomUUID());
   const [expenses, setExpenses] = useState([]);
   const [bardana, setBardana] = useState([]);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -47,6 +49,17 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
   }, [bags, currentLot?.available_bags, currentLot?.available_weight_kg]);
   const hasStock = lots.some(l => Number(l.available_weight_kg) > 0);
 
+  const countMutation = useMutation({
+    mutationFn: () => erpService.stores.confirmBags(currentLot.store_id, currentLot.receipt_id, {
+      bags: Number(receivedBags), idempotencyKey: countKey
+    }),
+    onSuccess: () => {
+      setReceivedBags(''); setCountKey(crypto.randomUUID()); setError('');
+      queryClient.invalidateQueries({ queryKey: ['trips', 'store-stock', trip.id] });
+      queryClient.invalidateQueries({ queryKey: ['stores'] });
+    },
+    onError: err => setError(err.message || 'Unable to confirm bags')
+  });
   const mutation = useMutation({
     mutationFn: () => erpService.trips.startFromStore(trip.id, {
       ...prepareDispatchCosts(expenses, bardana),
@@ -128,9 +141,13 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
                 ))}
               </Select>
             </div>
-            {currentLot?.available_bags == null ?
-              <p role="status" className="text-sm text-amber-700">Confirm received bags from Registered Trips before dispatching this lot.</p> :
-              <p>Available: <strong>{currentLot.available_bags} bags · {available.toString()} KG</strong></p>}
+            {currentLot?.available_bags == null ? <div className="space-y-2 rounded-md border p-3">
+              <Label htmlFor="store-received-bags">Actual received bags (total for this lot)</Label>
+              <Input id="store-received-bags" type="number" min="1" step="1" value={receivedBags}
+                onChange={e => { setReceivedBags(e.target.value); setCountKey(crypto.randomUUID()); }} />
+              <Button type="button" disabled={countMutation.isPending || !Number.isSafeInteger(Number(receivedBags)) || Number(receivedBags) < 1}
+                onClick={() => { setError(''); countMutation.mutate(); }}>Confirm received bags</Button>
+            </div> : <p>Available: <strong>{currentLot.available_bags} bags · {available.toString()} KG</strong></p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><Label htmlFor="store-trip-date">Actual Departure Date *</Label>
                 <Input id="store-trip-date" type="date" value={date} min={currentLot?.received_date?.slice(0, 10) || trip.date} max={todayKarachi()} onChange={e => setDate(e.target.value)} /></div>

@@ -16,7 +16,6 @@ import { StatusLabel } from '@/components/shared/StatusLabel';
 import { MoneyCell } from '@/components/shared/MoneyCell';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { StartTripDialog } from './StartTripDialog';
-import { ConfirmTripStoreBagsDialog } from './ConfirmTripStoreBagsDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,7 +32,6 @@ export function TripsListPage() {
     to: searchParams.get('to') || '',
   });
   const [dispatchTarget, setDispatchTarget] = useState(null);
-  const [countTarget, setCountTarget] = useState(null);
 
   const { data: trips = [], isLoading } = useQuery({
     queryKey: ['trips', 'list', search, status, dateRange.from, dateRange.to],
@@ -194,9 +192,6 @@ export function TripsListPage() {
             <Button size="sm" onClick={() => navigate(`/trips/${t.id}`)}>
               View Trip
             </Button>
-            {t.status === 'At Store' && Number(t.storeAvailableKg) > 0 && t.storeAvailableBags == null && (
-              <Button size="sm" onClick={() => setCountTarget(t)}>Confirm Bags</Button>
-            )}
             {canStartTrip(t) && (t.status !== 'At Store' || Number(t.storeAvailableKg) > 0) && (
               <Button size="sm" variant="primary" onClick={() => setDispatchTarget(t)}>
                 Start Trip
@@ -284,7 +279,6 @@ export function TripsListPage() {
         )}
       </SectionPanel>
 
-      {countTarget && <ConfirmTripStoreBagsDialog trip={countTarget} onOpenChange={open => { if (!open) setCountTarget(null); }} />}
       <StartTripDialog
         trip={dispatchTarget}
         open={Boolean(dispatchTarget)}
