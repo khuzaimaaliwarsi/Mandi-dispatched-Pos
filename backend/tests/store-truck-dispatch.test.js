@@ -36,7 +36,7 @@ function fakeClient({ available = '250', status = 'At Store', linkedTripId = nul
         statements.push({ sql, params });
         if (sql.includes('FROM public.commodity_store_receipts r') && sql.includes('WHERE r.id = $1 AND r.store_id = $2')) return { rows: [{
             id: receiptId, store_id: storeId, source_trip_id: sourceTripId,
-            received_weight_kg: '250', received_date: '2024-03-19', purchase_amount: '10000.00'
+            received_bags: 10, sent_bags: '0', received_weight_kg: '250', received_date: '2024-03-19', purchase_amount: '10000.00'
         }] };
         if (sql.includes('SELECT status FROM public.trips') && sql.includes('FOR SHARE')) return { rows: [{ status }] };
         if (sql.includes('AS dispatched_kg')) return { rows: [{ dispatched_kg: '0', allocated_cost: '0' }] };

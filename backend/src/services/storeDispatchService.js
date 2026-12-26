@@ -38,6 +38,9 @@ export async function createStoreDispatch(client, {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('store-dispatch'), hashtext($1::text))", [receiptId]);
     const { rows } = await client.query(`
         SELECT r.id, r.store_id, r.received_weight_kg,
+            (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
+            (SELECT COALESCE(SUM(d.actual_loaded_bags),0) FROM public.commodity_store_dispatch_lines dl
+             JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id WHERE dl.receipt_id=r.id) AS sent_bags,
             r.source_trip_id, r.received_date::text AS received_date, l.purchase_amount
         FROM public.commodity_store_receipts r
         JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
@@ -45,6 +48,9 @@ export async function createStoreDispatch(client, {
     `, [receiptId, storeId]);
     if (!rows.length) throw new NotFoundError('Store lot not found');
     const receipt = rows[0];
+    if (receipt.received_bags == null) throw new ConflictError('BAGS_NOT_CONFIRMED', 'Confirm actual received bags first');
+    const remainingBags = Number(receipt.received_bags) - Number(receipt.sent_bags);
+    if (input.bags > remainingBags) throw new ConflictError('INSUFFICIENT_STORE_BAGS', `Only ${remainingBags} bags available from this lot`);
     const { rows: trip } = await client.query(
         'SELECT status FROM public.trips WHERE document_id = $1 FOR SHARE',
         [receipt.source_trip_id]
@@ -135,11 +141,13 @@ export async function listStoreStockLedger(db, storeId) {
                 l.commodity, l.variety, l.lot_number,
                 t.truck_registration AS truck_registration,
                 r.received_weight_kg AS in_kg, 0::numeric AS out_kg,
+                bc.received_bags::bigint AS in_bags, 0::bigint AS out_bags,
                 r.received_weight_kg AS delta_kg
             FROM public.commodity_store_receipts r
             JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
             JOIN public.business_documents source ON source.id = r.source_trip_id
             JOIN public.trips t ON t.document_id = r.source_trip_id
+            LEFT JOIN public.commodity_store_bag_counts bc ON bc.receipt_id=r.id
             JOIN public.posting_events e ON e.document_id = r.purchase_line_id AND e.event_kind = 'TRIP_PURCHASE_LINE'
             WHERE r.store_id = $1
             UNION ALL
@@ -149,6 +157,7 @@ export async function listStoreStockLedger(db, storeId) {
                 l.commodity, l.variety, l.lot_number,
                 d.truck_registration,
                 0::numeric AS in_kg, dl.dispatched_weight_kg AS out_kg,
+                0::bigint AS in_bags, d.actual_loaded_bags::bigint AS out_bags,
                 -dl.dispatched_weight_kg AS delta_kg
             FROM public.commodity_store_dispatch_lines dl
             JOIN public.commodity_store_dispatches d ON d.document_id = dl.dispatch_id
@@ -159,9 +168,9 @@ export async function listStoreStockLedger(db, storeId) {
             JOIN public.posting_events e ON e.document_id = d.document_id AND e.event_kind = 'STORE_TRUCK_DISPATCH'
             WHERE d.store_id = $1
         )
-        SELECT movement_date::text AS movement_date, movement_type, reference,
+        SELECT receipt_id, movement_date::text AS movement_date, movement_type, reference,
             source_trip_code, commodity, variety, lot_number, truck_registration,
-            in_kg::text, out_kg::text,
+            in_kg::text, out_kg::text, in_bags, out_bags,
             SUM(delta_kg) OVER (PARTITION BY receipt_id ORDER BY posting_seq)::text AS lot_balance_kg,
             SUM(delta_kg) OVER (ORDER BY posting_seq)::text AS store_balance_kg
         FROM movements ORDER BY posting_seq DESC

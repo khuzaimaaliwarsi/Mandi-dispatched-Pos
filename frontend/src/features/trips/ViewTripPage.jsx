@@ -529,7 +529,7 @@ export function ViewTripPage() {
             costRows.length
               ? {
                   category: 'Total',
-                  amount: formatPkr(totals.externalCost),
+                  amount: formatPkr(sumBy(costRows, row => row.amount).toFixed(2)),
                   paid: formatPkr(totals.externalPaid),
                   due: formatPkr(totals.tripPayable),
                 }

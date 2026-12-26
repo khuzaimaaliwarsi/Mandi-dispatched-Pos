@@ -1,3 +1,4 @@
+import { confirmStoreBags } from './storeBagCountService.js';
 import { add, D, mul, round2, sub, toFixed2 } from '../utils/money.js';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { nextDocumentCode } from './sequenceService.js';
@@ -95,7 +96,20 @@ export async function getTrip(dbPool, tripId) {
             FROM public.commodity_store_receipts r
             WHERE r.source_trip_id = $1
         `, [tripId]);
-        return { ...tripRead, storeAvailableKg: stock.rows[0]?.available_kg || '0' };
+        const bags = await dbPool.query(`
+            SELECT CASE WHEN COUNT(*) = 0 OR COUNT(b.receipt_id) <> COUNT(*) THEN NULL
+                ELSE SUM(b.received_bags - COALESCE((
+                    SELECT SUM(d.actual_loaded_bags)
+                    FROM public.commodity_store_dispatch_lines l
+                    JOIN public.commodity_store_dispatches d ON d.document_id=l.dispatch_id
+                    WHERE l.receipt_id=r.id
+                ),0))::text END AS available_bags
+            FROM public.commodity_store_receipts r
+            LEFT JOIN public.commodity_store_bag_counts b ON b.receipt_id=r.id
+            WHERE r.source_trip_id=$1
+        `, [tripId]);
+        return { ...tripRead, storeAvailableKg: stock.rows[0]?.available_kg || '0',
+            storeAvailableBags: bags.rows[0]?.available_bags ?? null };
     }
     if (!linked.rows.length) return tripRead;
     const d = linked.rows[0];
@@ -136,7 +150,10 @@ export async function validateRdAllocations(client, rows = [], load) {
         await partyName(client, row.rdPartyId, 'Receiver');
         seen.add(row.rdPartyId);
         total = add(total, q);
-        result.push({ rdPartyId: row.rdPartyId, quantityKg: D(q).toFixed() });
+        if (row.bagCount != null && (!Number.isSafeInteger(row.bagCount) || row.bagCount < 1 || row.bagCount > 1000000000)) {
+            throw new ValidationError('RD bags must be positive whole numbers');
+        }
+        result.push({ rdPartyId: row.rdPartyId, quantityKg: D(q).toFixed(), ...(row.bagCount != null ? { bagCount: row.bagCount } : {}) });
     }
     if (!total.eq(D(load.quantity).mul(load.kgPerUnit))) throw new ValidationError('RD allocations must equal the trip load in KG');
     return result;
@@ -172,6 +189,9 @@ export async function createTrip(
 
     if (position === 'Dispatched' && dispatchDate < registeredDate) throw new ValidationError('Departure cannot precede registration');
     const load = await resolveTripLoad(client, tripLoad);
+    if (position === 'At Store' && load?.bagCount && goods.length !== 1) {
+        throw new ValidationError('For multiple commodity lines, confirm actual bags separately for each store lot after registration.');
+    }
     if (load && rdPartyId) await partyName(client, rdPartyId, 'Receiver');
     const allocations = await validateRdAllocations(client, rdAllocations, load);
     if (allocations.length) rdPartyId = allocations[0].rdPartyId;
@@ -238,7 +258,14 @@ export async function createTrip(
 
     const totalWip = await postTripCostLines(client, { tripDoc, displayCode, registeredDate, goods, expenses, bardanaItems, actorUserId, requestId, postingEventId: regEvt.id });
     if (finalStatus === 'At Store') {
-        await recordStoreReceiptsForTrip(client, { tripId: tripDoc.id, actorUserId });
+        const receipts = await recordStoreReceiptsForTrip(client, { tripId: tripDoc.id, actorUserId });
+        if (load?.bagCount && receipts.length === 1) {
+            const store = await client.query('SELECT store_id FROM public.commodity_store_receipts WHERE id=$1', [receipts[0].id]);
+            await confirmStoreBags(client, {
+                storeId: store.rows[0].store_id, receiptId: receipts[0].id,
+                bags: load.bagCount, actorUserId
+            });
+        }
     }
 
     await recordAuditEvent(client, {

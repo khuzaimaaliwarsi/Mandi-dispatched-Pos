@@ -16,16 +16,21 @@ export function buildStoreStatement(movements, { from = '', to = '' } = {}) {
     .filter(m => !to || m.date <= to)
     .sort((a, b) => a.date.localeCompare(b.date) || b.order - a.order);
   let balance = 0n, opening = 0n, received = 0n, dispatched = 0n;
+  let bagBalance = 0, bagOpening = 0, bagsIn = 0, bagsOut = 0;
   const rows = [];
   for (const m of ordered) {
     const incoming = kgUnits(m.in_kg), outgoing = kgUnits(m.out_kg);
     balance += incoming - outgoing;
-    if (from && m.date < from) { opening = balance; continue; }
+    bagBalance = bagBalance == null || m.in_bags == null || m.out_bags == null
+      ? null : bagBalance + Number(m.in_bags) - Number(m.out_bags);
+    if (from && m.date < from) { opening = balance; bagOpening = bagBalance; continue; }
+    bagsIn = bagsIn == null || m.in_bags == null ? null : bagsIn + Number(m.in_bags);
+    bagsOut += Number(m.out_bags || 0);
     received += incoming;
     dispatched += outgoing;
-    rows.push({ ...m, id: m.reference + ':' + m.source_trip_code + ':' + m.order, balance: kgString(balance) });
+    rows.push({ ...m, id: m.reference + ':' + m.source_trip_code + ':' + m.order, balance: kgString(balance), bag_balance: bagBalance });
   }
-  return { opening: kgString(opening), received: kgString(received), dispatched: kgString(dispatched), closing: kgString(balance), rows };
+  return { opening: kgString(opening), received: kgString(received), dispatched: kgString(dispatched), closing: kgString(balance), bagOpening, bagsIn, bagsOut, bagClosing: bagBalance, rows };
 }
 export function formatKg(value) {
   const n = Number(value || 0);

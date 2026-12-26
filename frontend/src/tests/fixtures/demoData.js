@@ -1,6 +1,6 @@
 import { addDaysIso, todayKarachi } from '../../domain/dates.js';
-import { createEmptyWorkspace } from '../../mocks/demoData.js';
-import { saveWorkspace } from '../../services/mock/storage.js';
+import { createEmptyWorkspace } from './emptyWorkspace.js';
+import { saveWorkspace } from './workspaceStorage.js';
 export { createEmptyWorkspace };
 
 export function seedDemoWorkspaceInStorage(anchorDate = todayKarachi()) {

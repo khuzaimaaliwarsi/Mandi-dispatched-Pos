@@ -97,6 +97,7 @@ export function PartySearchCombobox({
               focusNextEnterField(inputRef.current);
             } else {
               openAll();
+              setActive(0);
             }
           } else if (event.key === 'Escape' && open) {
             event.preventDefault();

@@ -31,14 +31,15 @@ const tripLoadSchema = z.object({ unitId: z.string().uuid(), quantity: z.union([
 // At Store dispatch uses the existing Start Trip modal, but creates a NEW truck
 // Trip and immutable stock-out. No original purchase, supplier bill or AP repost.
 const rdAllocationsSchema = z.array(z.object({
-    rdPartyId: z.string().uuid(), quantityKg: z.union([z.string(), z.number()])
+    rdPartyId: z.string().uuid(), quantityKg: z.union([z.string(), z.number()]),
+    bagCount: z.number().int().positive().max(1000000000).optional()
 }).strict()).max(100);
 
 const startStoredTripSchema = z.object({
     receiptId: z.string().uuid(),
     dispatchedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     dispatchTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
-    tripLoad: tripLoadSchema,
+    tripLoad: tripLoadSchema.optional(),
     actualLoadedBags: z.number().int().positive().max(1000000000),
     rdAllocations: rdAllocationsSchema.optional(),
     expenses: z.lazy(() => createTripSchema.shape.expenses.unwrap().max(200)).optional(),
@@ -187,12 +188,38 @@ export function createTripRouter({ dbPool = pool } = {}) {
                         WHERE r.id = $1 AND r.source_trip_id = $2
                     `, [payload.receiptId, req.params.id]);
                     if (!r.rows.length) throw new NotFoundError('Store lot not found for this Trip');
-                    const load = await resolveTripLoad(client, payload.tripLoad);
+                    let loadInput = payload.tripLoad;
+                    if (!loadInput) {
+                        // Serialize the proportional calculation with other dispatches.
+                        await client.query("SELECT pg_advisory_xact_lock(hashtext('store-dispatch'), hashtext($1::text))", [payload.receiptId]);
+                        const balance = await client.query(`
+                            SELECT b.received_bags - COALESCE((SELECT SUM(d.actual_loaded_bags)
+                                FROM public.commodity_store_dispatch_lines l
+                                JOIN public.commodity_store_dispatches d ON d.document_id=l.dispatch_id
+                                WHERE l.receipt_id=r.id),0) AS bags,
+                              r.received_weight_kg - COALESCE((SELECT SUM(l.dispatched_weight_kg)
+                                FROM public.commodity_store_dispatch_lines l WHERE l.receipt_id=r.id),0) AS kg
+                            FROM public.commodity_store_receipts r
+                            JOIN public.commodity_store_bag_counts b ON b.receipt_id=r.id WHERE r.id=$1
+                        `, [payload.receiptId]);
+                        if (!balance.rows.length) throw new ValidationError('Confirm received bags first');
+                        const remaining = balance.rows[0];
+                        if (D(payload.actualLoadedBags).gt(remaining.bags)) throw new ValidationError('Loaded bags exceed available bags');
+                        const weight = D(payload.actualLoadedBags).eq(remaining.bags) ? D(remaining.kg)
+                            : D(remaining.kg).mul(payload.actualLoadedBags).div(remaining.bags).toDecimalPlaces(6);
+                        const kgUnit = await client.query("SELECT id FROM public.units WHERE active=TRUE AND unit_kind='KG' AND kg_per_unit=1 ORDER BY (name='KG') DESC, id LIMIT 1");
+                        if (!kgUnit.rows.length) throw new ValidationError('An active KG unit is required');
+                        loadInput = { unitId: kgUnit.rows[0].id, quantity: weight.toFixed() };
+                    }
+                    const load = await resolveTripLoad(client, loadInput);
                     const kg = D(load.quantity).mul(load.kgPerUnit);
                     if (kg.lte(0) || kg.decimalPlaces() > 6 || kg.gte('1000000000000')) {
                         throw new ValidationError('Quantity x unit must result in valid KG, maximum 6 decimal places');
                     }
                     const allocations = await validateRdAllocations(client, payload.rdAllocations || [], load);
+                    if (allocations.length && allocations.reduce((n, a) => n + (a.bagCount || 0), 0) !== payload.actualLoadedBags) {
+                        throw new ValidationError('RD allocated bags must equal actual loaded bags');
+                    }
                     const dispatch = await createStoreDispatch(client, {
                         storeId: r.rows[0].store_id, receiptId: payload.receiptId,
                         dispatchedDate: payload.dispatchedDate, dispatchedWeightKg: kg.toFixed(),

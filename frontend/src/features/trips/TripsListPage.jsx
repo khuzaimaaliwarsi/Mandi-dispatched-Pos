@@ -104,9 +104,13 @@ export function TripsListPage() {
         if (trip.status === 'At Store') {
           const available = trip.storeAvailableKg;
           if (available == null || available === '' || !Number.isFinite(Number(available))) return '—';
+          const bags = trip.storeAvailableBags;
           return (
             <div className="font-medium whitespace-nowrap">
-              {Number(available).toLocaleString('en-PK', { maximumFractionDigits: 6 })} KG in store
+              {bags == null ? 'Bags unconfirmed' : `${Number(bags).toLocaleString('en-PK')} Bags (actual)`}
+              <div className="text-[11px] text-[var(--erp-muted)]">
+                {Number(available).toLocaleString('en-PK', { maximumFractionDigits: 6 })} KG in store
+              </div>
             </div>
           );
         }
@@ -146,7 +150,7 @@ export function TripsListPage() {
       header: 'RD',
       meta: { nowrap: true },
       cell: ({ row }) => row.original.rdAllocations?.length
-        ? row.original.rdAllocations.map(rd => <div key={rd.rdPartyId}>{rd.name || 'RD'} · {D(rd.quantityKg).toFixed()} KG</div>)
+        ? row.original.rdAllocations.map(rd => <div key={rd.rdPartyId}>{rd.name || 'RD'} · {rd.bagCount != null ? rd.bagCount + ' bags · ' : ''}{D(rd.quantityKg).toFixed()} KG</div>)
         : row.original.rd?.name || '—',
     },
     {

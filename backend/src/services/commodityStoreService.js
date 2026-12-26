@@ -11,6 +11,20 @@ function storeInput({ name, location = '' }) {
 export async function listCommodityStores(db) {
     const result = await db.query(`
         SELECT s.id, s.name, s.location, s.created_at,
+            (SELECT CASE WHEN COUNT(*) = COUNT(b.received_bags)
+                THEN COALESCE(SUM(b.received_bags),0) ELSE NULL END
+             FROM public.commodity_store_receipts r
+             LEFT JOIN public.commodity_store_bag_counts b ON b.receipt_id=r.id
+             WHERE r.store_id=s.id) AS stock_in_bags,
+            (SELECT COALESCE(SUM(d.actual_loaded_bags),0)
+             FROM public.commodity_store_dispatches d WHERE d.store_id=s.id) AS truck_out_bags,
+            (SELECT CASE WHEN COUNT(*) = COUNT(b.received_bags)
+                THEN COALESCE(SUM(b.received_bags - COALESCE((SELECT SUM(d.actual_loaded_bags)
+                  FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d
+                    ON d.document_id=dl.dispatch_id WHERE dl.receipt_id=r.id),0)),0) ELSE NULL END
+             FROM public.commodity_store_receipts r JOIN public.trips t ON t.document_id=r.source_trip_id
+             LEFT JOIN public.commodity_store_bag_counts b ON b.receipt_id=r.id
+             WHERE r.store_id=s.id AND t.status='At Store') AS available_bags,
             (SELECT string_agg(DISTINCT NULLIF(l.lot_number, ''), ', ' ORDER BY NULLIF(l.lot_number, ''))
              FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
              WHERE r.store_id = s.id) AS lot_numbers,
@@ -128,6 +142,13 @@ export async function listStoreReceivedLots(db, storeId) {
             l.unit_label_snapshot AS unit_label,
             l.entry_qty::text AS purchased_qty,
             r.received_weight_kg::text AS received_weight_kg,
+            (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
+            (SELECT COALESCE(SUM(d.actual_loaded_bags),0)::bigint
+                FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
+                WHERE dl.receipt_id=r.id) AS dispatched_bags,
+            (SELECT b.received_bags - COALESCE((SELECT SUM(d.actual_loaded_bags)
+                FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
+                WHERE dl.receipt_id=r.id),0) FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS available_bags,
             l.purchase_amount::text AS purchase_amount,
             COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                 FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id), 0)::text AS dispatched_weight_kg,
@@ -161,6 +182,13 @@ export async function listTripStoreAvailableLots(db, sourceTripId) {
             l.unit_id, l.unit_label_snapshot, l.kg_per_unit::text AS kg_per_unit,
             r.received_date::text AS received_date,
             r.received_weight_kg::text AS received_weight_kg,
+            (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
+            (SELECT COALESCE(SUM(d.actual_loaded_bags),0)::bigint
+                FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
+                WHERE dl.receipt_id=r.id) AS dispatched_bags,
+            (SELECT b.received_bags - COALESCE((SELECT SUM(d.actual_loaded_bags)
+                FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
+                WHERE dl.receipt_id=r.id),0) FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS available_bags,
             COALESCE((SELECT SUM(dl.dispatched_weight_kg) FROM public.commodity_store_dispatch_lines dl
                 WHERE dl.receipt_id = r.id), 0)::text AS dispatched_weight_kg,
             (r.received_weight_kg - COALESCE((SELECT SUM(dl.dispatched_weight_kg)

@@ -119,6 +119,7 @@ export const erpApi = {
     },
   },
   stores: {
+    confirmBags: (storeId, receiptId, payload) => apiRequest(`/api/v1/stores/${encodeURIComponent(storeId)}/receipts/${encodeURIComponent(receiptId)}/confirm-bags`, { method: 'POST', body: payload }).then(r => r.count),
     list: () => apiRequest('/api/v1/stores').then((r) => r.stores),
     heldTrips: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/held-trips`).then((r) => r.trips),
     receipts: (id) => apiRequest(`/api/v1/stores/${encodeURIComponent(id)}/receipts`).then((r) => r.receipts),
