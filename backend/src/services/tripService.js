@@ -73,7 +73,7 @@ export async function getTrip(dbPool, tripId) {
         SELECT l.source_trip_id, l.dispatch_id, l.allocated_material_cost,
             l.allocated_overhead_cost, src.display_code AS source_trip_code,
             sd.display_code AS dispatch_code, d.actual_loaded_bags,
-            dl.dispatched_weight_kg, p.commodity, p.lot_number, st.name AS store_name
+            dl.dispatched_weight_kg, p.commodity, p.variety, p.lot_number, st.name AS store_name
         FROM public.store_dispatch_trip_links l
         JOIN public.commodity_store_dispatches d ON d.document_id=l.dispatch_id
         JOIN public.commodity_store_dispatch_lines dl ON dl.dispatch_id=l.dispatch_id
@@ -106,7 +106,7 @@ export async function getTrip(dbPool, tripId) {
         storeDispatch: {
             sourceTripId: d.source_trip_id, sourceTripCode: d.source_trip_code,
             dispatchId: d.dispatch_id, dispatchCode: d.dispatch_code,
-            storeName: d.store_name, commodity: d.commodity, lotNumber: d.lot_number,
+            storeName: d.store_name, commodity: d.commodity, variety: d.variety, lotNumber: d.lot_number,
             actualLoadedBags: d.actual_loaded_bags, dispatchedWeightKg: d.dispatched_weight_kg,
             allocatedMaterialCost: toFixed2(d.allocated_material_cost),
             allocatedOverheadCost: toFixed2(d.allocated_overhead_cost)

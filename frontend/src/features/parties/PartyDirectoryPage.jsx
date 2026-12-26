@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
@@ -206,7 +206,11 @@ export function PartyDirectoryPage() {
       header: 'Name / Business',
       cell: ({ row }) => (
         <div>
-          <div className="font-medium text-[var(--erp-ink)]">{row.original.name}</div>
+          <Link
+            to={`/ledgers/party/${row.original.id}`}
+            className="font-medium text-[var(--erp-primary)] underline-offset-2 hover:underline focus-visible:underline"
+            aria-label={`Open ${row.original.name} ledger`}
+          >{row.original.name}</Link>
           {row.original.business && (
             <div className="text-[11px] text-[var(--erp-muted)]">{row.original.business}</div>
           )}

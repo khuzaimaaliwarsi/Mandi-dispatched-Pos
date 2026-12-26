@@ -9,8 +9,13 @@ import { getIssueAllocations, inspectIssueHistory, planIssuePortion, insertRetur
 
 async function getWarehouseLocationId(client) {
     const res = await client.query("SELECT id FROM public.stock_locations WHERE kind = 'WAREHOUSE' LIMIT 1");
-    if (res.rows.length === 0) throw new NotFoundError('Warehouse stock location not found');
-    return res.rows[0].id;
+    if (res.rows.length) return res.rows[0].id;
+    // Some older deployments have the table but lack the seeded warehouse.
+    // The partial unique index permits only one warehouse, including concurrent requests.
+    await client.query("INSERT INTO public.stock_locations (kind) VALUES ('WAREHOUSE') ON CONFLICT (kind) WHERE kind = 'WAREHOUSE' DO NOTHING");
+    const warehouse = await client.query("SELECT id FROM public.stock_locations WHERE kind = 'WAREHOUSE' LIMIT 1");
+    if (!warehouse.rows.length) throw new NotFoundError('Warehouse stock location not found');
+    return warehouse.rows[0].id;
 }
 
 async function getOrCreateTripSiteLocationId(client, tripId) {

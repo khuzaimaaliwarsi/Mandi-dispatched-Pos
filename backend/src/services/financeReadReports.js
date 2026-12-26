@@ -53,7 +53,8 @@ export async function getLiquidityCashBook(db, { from, to, accountKey = null, st
     const { rows } = await db.query(`
         SELECT l.id, e.effective_date::text AS date, e.posting_seq, l.line_number,
           d.display_code, d.external_reference, c.name AS account, e.event_kind,
-          p.name AS party, COALESCE(NULLIF(l.narration, ''), NULLIF(j.narration, ''), e.event_kind) AS description,
+          COALESCE(NULLIF(p.name, ''), NULLIF(vp.name, ''), alloc_names.names, counterpart.names) AS party,
+          COALESCE(NULLIF(l.narration, ''), NULLIF(j.narration, ''), e.event_kind) AS description,
           l.debit::text AS debit, l.credit::text AS credit
         FROM public.cash_bank_accounts c
         JOIN public.journal_lines l ON l.chart_account_id = c.chart_account_id
@@ -61,6 +62,27 @@ export async function getLiquidityCashBook(db, { from, to, accountKey = null, st
         JOIN public.posting_events e ON e.id = j.posting_event_id
         JOIN public.business_documents d ON d.id = e.document_id
         LEFT JOIN public.parties p ON p.id = l.party_id
+        LEFT JOIN public.vouchers v ON v.document_id = d.id
+        LEFT JOIN public.parties vp ON vp.id = v.party_id
+        LEFT JOIN LATERAL (
+          SELECT string_agg(n.name, ', ' ORDER BY n.name) AS names
+          FROM (
+            SELECT DISTINCT op.id, op.name
+            FROM public.voucher_allocations va
+            JOIN public.obligations o ON o.id = va.obligation_id
+            JOIN public.parties op ON op.id = o.party_id
+            WHERE va.voucher_id = v.document_id
+          ) n
+        ) alloc_names ON true
+        LEFT JOIN LATERAL (
+          SELECT string_agg(n.name, ', ' ORDER BY n.name) AS names
+          FROM (
+            SELECT DISTINCT cp.id, cp.name
+            FROM public.journal_lines cl
+            JOIN public.parties cp ON cp.id = cl.party_id
+            WHERE cl.journal_entry_id = j.id AND cl.id <> l.id
+          ) n
+        ) counterpart ON true
         WHERE e.effective_date <= $2::date AND ($1::uuid IS NULL OR c.id = $1::uuid)
         ORDER BY e.effective_date, e.posting_seq, l.line_number, l.id`, [accountKey, to]);
     let opening = 0n, running = 0n, totalIn = 0n, totalOut = 0n;

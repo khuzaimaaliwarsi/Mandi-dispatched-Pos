@@ -11,6 +11,23 @@ function storeInput({ name, location = '' }) {
 export async function listCommodityStores(db) {
     const result = await db.query(`
         SELECT s.id, s.name, s.location, s.created_at,
+            (SELECT string_agg(DISTINCT NULLIF(l.lot_number, ''), ', ' ORDER BY NULLIF(l.lot_number, ''))
+             FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
+             WHERE r.store_id = s.id) AS lot_numbers,
+            (SELECT string_agg(DISTINCT NULLIF(l.variety, ''), ', ' ORDER BY NULLIF(l.variety, ''))
+             FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
+             WHERE r.store_id = s.id) AS varieties,
+            (SELECT string_agg(DISTINCT d.truck_registration, ', ' ORDER BY d.truck_registration)
+             FROM public.commodity_store_dispatches d WHERE d.store_id = s.id) AS truck_numbers,
+            (SELECT string_agg(DISTINCT l.commodity, ', ' ORDER BY l.commodity)
+             FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
+             WHERE r.store_id = s.id) AS commodities,
+            COALESCE((SELECT SUM(r.received_weight_kg)
+                FROM public.commodity_store_receipts r WHERE r.store_id = s.id), 0)::text AS stock_in_kg,
+            COALESCE((SELECT SUM(dl.dispatched_weight_kg)
+                FROM public.commodity_store_dispatch_lines dl
+                JOIN public.commodity_store_receipts r ON r.id = dl.receipt_id
+                WHERE r.store_id = s.id), 0)::text AS truck_out_kg,
             (SELECT COUNT(DISTINCT r.source_trip_id)::int
              FROM public.commodity_store_receipts r
              JOIN public.trips t ON t.document_id = r.source_trip_id

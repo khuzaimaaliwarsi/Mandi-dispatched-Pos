@@ -132,20 +132,21 @@ export async function listStoreStockLedger(db, storeId) {
             SELECT r.store_id, r.id AS receipt_id, r.received_date AS movement_date,
                 e.posting_seq, 'STOCK_IN'::text AS movement_type,
                 source.display_code AS reference, source.display_code AS source_trip_code,
-                l.commodity, l.lot_number,
-                NULL::text AS truck_registration,
+                l.commodity, l.variety, l.lot_number,
+                t.truck_registration AS truck_registration,
                 r.received_weight_kg AS in_kg, 0::numeric AS out_kg,
                 r.received_weight_kg AS delta_kg
             FROM public.commodity_store_receipts r
             JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
             JOIN public.business_documents source ON source.id = r.source_trip_id
+            JOIN public.trips t ON t.document_id = r.source_trip_id
             JOIN public.posting_events e ON e.document_id = r.purchase_line_id AND e.event_kind = 'TRIP_PURCHASE_LINE'
             WHERE r.store_id = $1
             UNION ALL
             SELECT d.store_id, r.id AS receipt_id, d.dispatched_date AS movement_date,
                 e.posting_seq, 'TRUCK_OUT'::text AS movement_type,
                 document.display_code AS reference, source.display_code AS source_trip_code,
-                l.commodity, l.lot_number,
+                l.commodity, l.variety, l.lot_number,
                 d.truck_registration,
                 0::numeric AS in_kg, dl.dispatched_weight_kg AS out_kg,
                 -dl.dispatched_weight_kg AS delta_kg
@@ -159,7 +160,7 @@ export async function listStoreStockLedger(db, storeId) {
             WHERE d.store_id = $1
         )
         SELECT movement_date::text AS movement_date, movement_type, reference,
-            source_trip_code, commodity, lot_number, truck_registration,
+            source_trip_code, commodity, variety, lot_number, truck_registration,
             in_kg::text, out_kg::text,
             SUM(delta_kg) OVER (PARTITION BY receipt_id ORDER BY posting_seq)::text AS lot_balance_kg,
             SUM(delta_kg) OVER (ORDER BY posting_seq)::text AS store_balance_kg

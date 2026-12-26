@@ -77,7 +77,23 @@ export function TripsListPage() {
         </button>
       ),
     },
-    { accessorKey: 'truck', header: 'Truck', meta: { nowrap: true } },
+    { accessorKey: 'truck', header: 'Truck No', meta: { nowrap: true } },
+    {
+      id: 'lotNumber', header: 'Lot No',
+      cell: ({ row }) => {
+        const t = row.original;
+        const values = t.storeDispatch ? [t.storeDispatch.lotNumber] : (t.goods || []).map(g => g.lotNumber || g.lot_number);
+        return [...new Set(values.filter(Boolean))].join(', ') || '—';
+      }
+    },
+    {
+      id: 'variety', header: 'Variety',
+      cell: ({ row }) => {
+        const t = row.original;
+        const values = t.storeDispatch ? [t.storeDispatch.variety] : (t.goods || []).map(g => g.variety);
+        return [...new Set(values.filter(Boolean))].join(', ') || '—';
+      }
+    },
     { accessorKey: 'date', header: 'Registered' },
     {
       id: 'loadedQty',
