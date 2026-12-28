@@ -121,7 +121,7 @@ export function EntityDetailsDialog({ entity, onClose }) {
       }}
       title={title}
       subtitle={entity.name || '—'}
-      className="max-w-[600px]"
+      className="max-w-[720px]"
     >
       <div className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
@@ -175,21 +175,21 @@ export function EntityDetailsDialog({ entity, onClose }) {
                     <table className="w-full text-[12px]">
                       <thead className="bg-[#f8fafc] text-[var(--erp-muted)]">
                         <tr>
-                          <th className="px-2.5 py-1.5 text-left font-medium">Category</th>
-                          <th className="px-2.5 py-1.5 text-left font-medium">Particulars</th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">Amount</th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">Paid / Rec</th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">Outstanding</th>
+                          <th className="px-2.5 py-1.5 text-left font-medium whitespace-nowrap">Category</th>
+                          <th className="px-2.5 py-1.5 text-left font-medium whitespace-nowrap">Particulars</th>
+                          <th className="px-2.5 py-1.5 text-right font-medium whitespace-nowrap">Amount</th>
+                          <th className="px-2.5 py-1.5 text-right font-medium whitespace-nowrap">Paid / Rec</th>
+                          <th className="px-2.5 py-1.5 text-right font-medium whitespace-nowrap">Outstanding</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--erp-border)]">
                         {partyLines.map((ln, idx) => (
                           <tr key={idx}>
-                            <td className="px-2.5 py-1.5">{ln.category}</td>
-                            <td className="px-2.5 py-1.5">{ln.particulars}</td>
-                            <td className="px-2.5 py-1.5 text-right">{formatPkr(ln.amount)}</td>
-                            <td className="px-2.5 py-1.5 text-right">{formatPkr(ln.paid)}</td>
-                            <td className="px-2.5 py-1.5 text-right font-semibold">
+                            <td className="px-2.5 py-1.5 whitespace-nowrap">{ln.category}</td>
+                            <td className="px-2.5 py-1.5 whitespace-nowrap">{ln.particulars}</td>
+                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatPkr(ln.amount)}</td>
+                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatPkr(ln.paid)}</td>
+                            <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap">
                               {formatPkr(ln.outstanding)}
                             </td>
                           </tr>
