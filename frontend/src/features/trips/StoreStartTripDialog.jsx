@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
+import { formatKg } from '@/domain/storeLedger.mjs';
 import { erpService } from '@/services';
 import { todayKarachi } from '@/domain/dates';
 import { Dialog } from '@/components/ui/dialog';
@@ -114,7 +115,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
         return setError('Select distinct RDs and enter positive allocated KG for each.');
       }
       const total = allocations.reduce((sum, a) => sum.plus(a.quantityKg), new Decimal(0));
-      if (!total.eq(kg)) return setError(`RD allocation must total ${kg.toString()} KG for this truck.`);
+      if (!total.eq(kg)) return setError(`RD allocation must total ${formatKg(kg)} for this truck.`);
     }
     if (!isValidDriverPhone(phone)) return setError('Driver phone must be exactly 11 digits or blank.');
     try { prepareDispatchCosts(expenses, bardana); } catch (err) { return setError(err.message); }
@@ -124,7 +125,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!mutation.isPending) onOpenChange(open); }}
       title={`Start Trip — ${trip.code || trip.display_code || 'At Store'}`}
-      subtitle={`${trip.storeName || 'Store'} · Available stock: ${lots.reduce((sum, lot) => sum + Number(lot.available_weight_kg || 0), 0).toLocaleString('en-PK')} KG`}
+      subtitle={`${trip.storeName || 'Store'} · Available stock: ${formatKg(lots.reduce((sum, lot) => sum + Number(lot.available_weight_kg || 0), 0))}`}
       className="max-w-[650px]">
       <form onSubmit={submit} className="space-y-4">
         <p className="text-[12.5px] text-[var(--erp-muted)]">
@@ -137,7 +138,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
               <Label htmlFor="store-trip-lot">Commodity / Lot *</Label>
               <Select id="store-trip-lot" value={currentLot?.receipt_id || ''} onChange={(e) => { setReceiptId(e.target.value); setBags(''); setAllocations([]); }}>
                 {lots.filter(l => Number(l.available_weight_kg) > 0).map(l => (
-                  <option key={l.receipt_id} value={l.receipt_id}>{l.commodity} · Lot {l.lot_number || '—'} · Available {l.available_bags == null ? 'Uncounted' : l.available_bags + ' bags'} · {new Decimal(l.available_weight_kg).toFixed()} KG</option>
+                  <option key={l.receipt_id} value={l.receipt_id}>{l.commodity} · Lot {l.lot_number || '—'} · Available {l.available_bags == null ? 'Uncounted' : l.available_bags + ' bags'} · {formatKg(l.available_weight_kg)}</option>
                 ))}
               </Select>
             </div>
@@ -147,7 +148,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
                 onChange={e => { setReceivedBags(e.target.value); setCountKey(crypto.randomUUID()); }} />
               <Button type="button" disabled={countMutation.isPending || !Number.isSafeInteger(Number(receivedBags)) || Number(receivedBags) < 1}
                 onClick={() => { setError(''); countMutation.mutate(); }}>Confirm received bags</Button>
-            </div> : <p>Available: <strong>{currentLot.available_bags} bags · {available.toString()} KG</strong></p>}
+            </div> : <p>Available: <strong>{currentLot.available_bags} bags · {formatKg(available)}</strong></p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><Label htmlFor="store-trip-date">Actual Departure Date *</Label>
                 <Input id="store-trip-date" type="date" value={date} min={currentLot?.received_date?.slice(0, 10) || trip.date} max={todayKarachi()} onChange={e => setDate(e.target.value)} /></div>
@@ -162,9 +163,9 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
               <div><Label htmlFor="store-trip-bags">Bags to load on truck *</Label>
                 <Input id="store-trip-bags" type="number" min="1" step="1" value={bags} onChange={e => setBags(e.target.value)} /></div>
               <div className="rounded-md border border-[var(--erp-border)] p-2.5 text-sm">
-                <div>Calculated dispatch weight: <strong>{kg ? `${kg.toString()} KG` : '—'}</strong></div>
+                <div>Calculated dispatch weight: <strong>{kg ? formatKg(kg) : '—'}</strong></div>
                 <div>Remaining bags: <strong>{currentLot?.available_bags == null ? 'Unconfirmed' : Math.max(0, Number(currentLot.available_bags) - (Number(bags) || 0))}</strong></div>
-                <div>Remaining: <strong>{kg && kg.lte(available) ? available.minus(kg).toString() : available.toString()} KG</strong></div>
+                <div>Remaining: <strong>{formatKg(kg && kg.lte(available) ? available.minus(kg) : available)}</strong></div>
               </div>
               <p className="text-xs text-[var(--erp-muted)] sm:col-span-2">Weight is allocated proportionally from remaining lot KG and bags. Actual weighed truck weight may differ.</p>
               <div><Label htmlFor="store-trip-driver">Driver Name</Label><Input id="store-trip-driver" value={driver} maxLength={80} onChange={e => setDriver(e.target.value)} /></div>
@@ -176,7 +177,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
             <RdAllocationFields value={allocations} initialRdId={rdId} showBags
               totalBags={bags} totalKg={kg?.toFixed()}
               onChange={rows => { setAllocations(rows); setRdId(rows[0]?.rdPartyId || ''); }} />
-            {allocations.length > 0 && kg && <p className="text-xs text-[var(--erp-muted)]">Allocate exactly {kg.toString()} KG for this truck.</p>}
+            {allocations.length > 0 && kg && <p className="text-xs text-[var(--erp-muted)]">Truck weight: {formatKg(kg)}. Allocation uses the full calculated precision.</p>}
             <StoreDispatchCosts date={date} expenses={expenses} setExpenses={setExpenses}
               bardana={bardana} setBardana={setBardana} disabled={mutation.isPending} />
           </>

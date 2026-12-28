@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { D, sub, sumBy, toFixed2 } from '@/domain/money';
+import { formatKg } from '@/domain/storeLedger.mjs';
 import { formatOperationalQuantity, formatPostedRate, hasWeightInput } from '@/domain/purchaseByWeight.mjs';
 import { calcPurchaseLine, canCloseTrip, canStartTrip, getPendingBardanaQty } from '@/domain/trips';
 import { isManualBrokerage } from '@/domain/tripBrokerage.mjs';
@@ -121,7 +122,7 @@ export function ViewTripPage() {
       category: 'Store allocation',
       party: trip.storeDispatch.storeName,
       anonymous: true,
-      particulars: `${trip.storeDispatch.commodity} / Lot ${trip.storeDispatch.lotNumber || '—'} · From ${trip.storeDispatch.sourceTripCode} · ${D(trip.storeDispatch.dispatchedWeightKg).toFixed()} KG`,
+      particulars: `${trip.storeDispatch.commodity} / Lot ${trip.storeDispatch.lotNumber || '—'} · From ${trip.storeDispatch.sourceTripCode} · ${formatKg(trip.storeDispatch.dispatchedWeightKg)}`,
       amount: toFixed2(D(trip.storeDispatch.allocatedMaterialCost).plus(trip.storeDispatch.allocatedOverheadCost)),
       paid: '0.00',
       due: '0.00', // Internal WIP transfer, not a second supplier payable
@@ -223,7 +224,7 @@ export function ViewTripPage() {
       accessorKey: 'soldKg',
       header: 'Sold KG',
       meta: { numeric: true },
-      cell: ({ row }) => (row.original.soldKg ? `${D(row.original.soldKg).toFixed()} KG` : '—'),
+      cell: ({ row }) => (row.original.soldKg ? formatKg(row.original.soldKg) : '—'),
     },
     {
       accessorKey: 'net',
@@ -352,7 +353,7 @@ export function ViewTripPage() {
             {trip.storeDispatch.sourceTripCode}
           </Button>{' '}
           · {trip.storeDispatch.commodity} / Lot {trip.storeDispatch.lotNumber || '—'} ·{' '}
-          {D(trip.storeDispatch.dispatchedWeightKg).toFixed()} KG · <strong>{trip.storeDispatch.actualLoadedBags} actual loaded bags</strong>.
+          {formatKg(trip.storeDispatch.dispatchedWeightKg)} · <strong>{trip.storeDispatch.actualLoadedBags} actual loaded bags</strong>.
           Original supplier bill remains on the source purchase; this truck has only an allocated WIP cost.
         </div>
       )}
@@ -373,7 +374,7 @@ export function ViewTripPage() {
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">RD accounts</div>
             <div className="font-semibold">{trip.rdAllocations?.length
-              ? trip.rdAllocations.map(a => <div key={a.rdPartyId}>{a.name || 'RD'} · {D(a.quantityKg).toFixed()} KG</div>)
+              ? trip.rdAllocations.map(a => <div key={a.rdPartyId}>{a.name || 'RD'} · {formatKg(a.quantityKg)}</div>)
               : trip.rd?.name || '—'}</div>
           </div>
           <div>
@@ -401,7 +402,7 @@ export function ViewTripPage() {
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">{trip.storeDispatch ? 'Dispatched Commodity Weight' : 'Purchased Commodity Weight'}</div>
-            <div className="font-semibold">{purchasedWeightKg} KG</div>
+            <div className="font-semibold">{formatKg(purchasedWeightKg)}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Registered Load</div>

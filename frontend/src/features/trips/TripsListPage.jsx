@@ -7,6 +7,7 @@ import { D, sumBy, toFixed2 } from '@/domain/money';
 import { registeredTripRoute, registeredTripsCostTotal } from '@/domain/registeredTripsPresentation.mjs';
 import { canStartTrip } from '@/domain/trips';
 import { getTripListLoad } from '@/domain/tripListLoad.mjs';
+import { formatKg } from '@/domain/storeLedger.mjs';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
 import { FilterBar } from '@/components/shared/FilterBar';
@@ -109,7 +110,7 @@ export function TripsListPage() {
             <div className="font-medium whitespace-nowrap">
               {bags == null ? 'Bags unconfirmed' : `${Number(bags).toLocaleString('en-PK')} Bags (actual)`}
               <div className="text-[11px] text-[var(--erp-muted)]">
-                {Number(available).toLocaleString('en-PK', { maximumFractionDigits: 6 })} KG in store
+                {formatKg(available)} in store
               </div>
             </div>
           );
@@ -134,7 +135,7 @@ export function TripsListPage() {
               {registeredTripRoute(t)}
             </div>
             {t.status === 'At Store' && t.storeName && (
-              <div className="text-[11px] text-[var(--erp-muted)]">Store: {t.storeName} - Remaining {Number(t.storeAvailableKg || 0).toLocaleString('en-PK', { maximumFractionDigits: 3 })} KG</div>
+              <div className="text-[11px] text-[var(--erp-muted)]">Store: {t.storeName} - Remaining {formatKg(t.storeAvailableKg || 0)}</div>
             )}
             {t.dispatchDate && (
               <div className="text-[11px] text-[var(--erp-muted)]">
@@ -150,7 +151,7 @@ export function TripsListPage() {
       header: 'RD',
       meta: { nowrap: true },
       cell: ({ row }) => row.original.rdAllocations?.length
-        ? row.original.rdAllocations.map(rd => <div key={rd.rdPartyId}>{rd.name || 'RD'} · {rd.bagCount != null ? rd.bagCount + ' bags · ' : ''}{D(rd.quantityKg).toFixed()} KG</div>)
+        ? row.original.rdAllocations.map(rd => <div key={rd.rdPartyId}>{rd.name || 'RD'} · {rd.bagCount != null ? rd.bagCount + ' bags · ' : ''}{formatKg(rd.quantityKg)}</div>)
         : row.original.rd?.name || '—',
     },
     {
