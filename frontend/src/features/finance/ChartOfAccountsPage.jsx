@@ -97,7 +97,9 @@ export function ChartOfAccountsPage() {
                     </summary>
                     <div className="ml-4 mt-1 space-y-2">
                       {groups.map((g) => {
-                        const items = accounts.filter((a) => a.type === kind && a.group === g);
+                        const items = accounts.filter(
+                          (a) => (a.account_type ?? a.type) === kind && (a.account_group ?? a.group) === g
+                        );
                         return (
                           <details key={g} open className="text-[#334155]">
                             <summary className="cursor-pointer text-[12.5px] font-medium py-0.5">
@@ -109,26 +111,30 @@ export function ChartOfAccountsPage() {
                                   No accounts
                                 </p>
                               ) : (
-                                items.map((acc) => (
-                                  <div
-                                    key={acc.key}
-                                    className="flex items-center justify-between gap-2 pl-2.5 py-1 border-l border-[var(--erp-border)] text-[12px]"
-                                  >
-                                    <span>
-                                      <span className="font-mono text-[11px] text-[var(--erp-muted)] mr-1.5">
-                                        {acc.code}
+                                items.map((acc) => {
+                                  const isProtected =
+                                    acc.protected ?? (acc.system && acc.manual_post_allowed === false);
+                                  return (
+                                    <div
+                                      key={acc.id || acc.key || acc.code}
+                                      className="flex items-center justify-between gap-2 pl-2.5 py-1 border-l border-[var(--erp-border)] text-[12px]"
+                                    >
+                                      <span>
+                                        <span className="font-mono text-[11px] text-[var(--erp-muted)] mr-1.5">
+                                          {acc.code}
+                                        </span>
+                                        {acc.name}
                                       </span>
-                                      {acc.name}
-                                    </span>
-                                    <small className="text-[11px] text-[var(--erp-muted)] whitespace-nowrap">
-                                      {acc.protected
-                                        ? 'Protected'
-                                        : acc.system
-                                          ? 'System'
-                                          : 'Custom'}
-                                    </small>
-                                  </div>
-                                ))
+                                      <small className="text-[11px] text-[var(--erp-muted)] whitespace-nowrap">
+                                        {isProtected
+                                          ? 'Protected'
+                                          : acc.system
+                                            ? 'System'
+                                            : 'Custom'}
+                                      </small>
+                                    </div>
+                                  );
+                                })
                               )}
                             </div>
                           </details>
