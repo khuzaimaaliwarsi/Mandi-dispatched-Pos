@@ -69,7 +69,7 @@ export function buildStatement(party, rows, {from = '', to, currentDate}) {
         dr += debit; cr += credit;
         const source = r.action === 'ORIGIN';
         const ob = source ? { id: r.obligation_id, ref: r.source_id, receipt: r.direction === 'AR', tripId: r.trip_id, desc: r.description, sourceType: opening(r) ? 'Opening' : r.trip_id ? 'Trip' : 'Inventory', docKind: r.obligation_kind === 'POS_SALE' ? 'Sale' : '' } : null;
-        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
+        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, truckRegistration: r.truck_registration || null, weightKg: r.weight_kg ?? null, entryQty: r.entry_qty ?? null, entryUnit: r.unit_label_snapshot || null, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
     }
     for (const r of byDate(rows, to)) {
         if (r.action === 'REFUND') {
@@ -123,7 +123,43 @@ export async function loadLedgerRows(db, partyIds) {
         JOIN public.posting_events e ON e.document_id=sv.document_id AND e.event_kind IN ('POS_SALE_VOID','SAAFI_BIKRI_VOID')
         JOIN public.business_documents d ON d.id=sv.document_id JOIN public.business_documents src ON src.id=COALESCE(sv.invoice_id,sv.trip_id)
         JOIN public.cash_bank_accounts cb ON cb.id=v.cash_bank_account_id WHERE v.party_id=ANY($1::uuid[]) AND sv.actual_refund>0
-    ) SELECT *,event_date::text AS date FROM events ORDER BY event_date,posting_seq,row_id`, [partyIds]);
+    ) SELECT ev.*, ev.event_date::text AS date,
+        t.truck_registration,
+        CASE
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.weight_kg
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN tb.weight_kg
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI' THEN rsu.sold_kg
+            ELSE NULL
+        END AS weight_kg,
+        CASE
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.entry_qty
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN bpl.entry_qty
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI'
+                 AND t.dispatch_load IS NOT NULL
+                 AND COALESCE(t.dispatch_load->>'unitName', '') !~* '^kg$'
+                 AND NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric > 0
+                 AND mod(rsu.sold_kg, NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric) = 0
+                THEN rsu.sold_kg / NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric
+            ELSE NULL
+        END AS entry_qty,
+        CASE
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.unit_label_snapshot
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN bpl.unit_label_snapshot
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI'
+                 AND t.dispatch_load IS NOT NULL
+                 AND COALESCE(t.dispatch_load->>'unitName', '') !~* '^kg$'
+                 AND NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric > 0
+                 AND mod(rsu.sold_kg, NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric) = 0
+                THEN t.dispatch_load->>'unitName'
+            ELSE NULL
+        END AS unit_label_snapshot
+      FROM events ev
+      LEFT JOIN public.trips t ON t.document_id = ev.trip_id
+      LEFT JOIN public.trip_purchase_lines pl ON pl.document_id = ev.source_id
+      LEFT JOIN public.trip_brokerage tb ON tb.document_id = ev.source_id
+      LEFT JOIN public.trip_purchase_lines bpl ON bpl.document_id = tb.purchase_line_id
+      LEFT JOIN public.rd_sale_updates rsu ON rsu.document_id = ev.source_id
+      ORDER BY ev.event_date, ev.posting_seq, ev.row_id`, [partyIds]);
     return rows;
 }
 export async function assertJournalReconciliation(db, partyIds, rows, to) {

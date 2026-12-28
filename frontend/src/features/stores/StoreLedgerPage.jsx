@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { Eye } from 'lucide-react';
 import { erpService } from '@/services';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
@@ -8,6 +9,7 @@ import { FilterBar } from '@/components/shared/FilterBar';
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { DataTable } from '@/components/shared/DataTable';
 import { LoadingState } from '@/components/shared/LoadingState';
+import { EntityDetailsDialog } from '@/components/shared/EntityDetailsDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -19,6 +21,7 @@ import { usePrintableReport } from '@/hooks/usePrintableReport';
 export function StoreLedgerDirectory() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
+  const [viewStore, setViewStore] = useState(null);
   const { data: stores = [], isPending, isError, error, refetch } = useQuery({
     queryKey: ['stores', 'directory'], queryFn: () => erpService.stores.list()
   });
@@ -40,7 +43,20 @@ export function StoreLedgerDirectory() {
     { accessorKey: 'stock_in_kg', header: 'Stock In', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.stock_in_kg) },
     { accessorKey: 'truck_out_kg', header: 'Truck Out', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.truck_out_kg) },
     { accessorKey: 'held_weight_kg', header: 'Remaining Stock', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.held_weight_kg) },
-    { id: 'action', header: 'Action', meta: { headerClassName: 'pl-20', cellClassName: 'pl-20' }, cell: ({ row }) => <Button size="sm" variant="primary" onClick={() => navigate('/ledgers/stores/' + row.original.id)}>Ledger</Button> }
+    {
+      id: 'action',
+      header: 'Action',
+      meta: { headerClassName: 'pl-20', cellClassName: 'pl-20' },
+      cell: ({ row }) => (
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => navigate('/ledgers/stores/' + row.original.id)}
+        >
+          Ledger
+        </Button>
+      ),
+    }
   ];
   return <div>
     <PageHeader title="Store Ledger" description="Store stock balances and individual stock statements." />
@@ -54,6 +70,7 @@ export function StoreLedgerDirectory() {
           totalsRow={filtered.length ? { name: 'Total', stock_in_kg: formatKg(sumField('stock_in_kg')), truck_out_kg: formatKg(sumField('truck_out_kg')), held_weight_kg: formatKg(kgString(total)) } : null}
           emptyTitle="No stores found" scrollLabel="Store ledger directory" />}
     </SectionPanel>
+    <EntityDetailsDialog entity={viewStore} onClose={() => setViewStore(null)} />
   </div>;
 }
 

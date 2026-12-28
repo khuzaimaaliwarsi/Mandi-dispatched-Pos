@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Eye } from 'lucide-react';
 import { erpService } from '@/services';
 import { todayKarachi } from '@/domain/dates';
 import { LEDGER_ROLES } from '@/app/navigation';
@@ -11,12 +12,14 @@ import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { DataTable } from '@/components/shared/DataTable';
 import { MoneyCell } from '@/components/shared/MoneyCell';
 import { LoadingState } from '@/components/shared/LoadingState';
+import { EntityDetailsDialog, getEntityRoleTooltip } from '@/components/shared/EntityDetailsDialog';
 import { SettlementDialog } from './SettlementDialog';
 import { PartyProfileDialog } from './PartyProfileDialog';
 import { PartyOpeningDialog } from './PartyOpeningDialog';
 import { PartyPaymentsDialog } from './PartyPaymentsDialog';
 import { Button } from '@/components/ui/button';
 import { formatPkr } from '@/lib/formatters';
+import { formatKg } from '@/domain/storeLedger.mjs';
 import { ErpIcon } from '@/components/shared/ErpIcon';
 import { usePrintableReport } from '@/hooks/usePrintableReport';
 
@@ -41,6 +44,7 @@ export function PartyLedgerPage() {
   const [openingOpen, setOpeningOpen] = useState(false);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [settlementConfig, setSettlementConfig] = useState(null);
+  const [viewEntity, setViewEntity] = useState(null);
 
   const isDateRangeValid =
     (!dateRange.from || /^(19|20)\d{2}-\d{2}-\d{2}$/.test(dateRange.from)) &&
@@ -159,14 +163,35 @@ export function PartyLedgerPage() {
   const columns = [
     { accessorKey: 'date', header: 'Date' },
     {
-      accessorKey: 'ref',
-      header: 'Reference',
-      cell: ({ row }) => row.original.displayRef || row.original.ref,
-    },
-    {
       accessorKey: 'docRef',
       header: 'Invoice / bill no.',
       cell: ({ row }) => row.original.displayDocRef || row.original.docRef,
+    },
+    {
+      accessorKey: 'truckRegistration',
+      header: 'Truck No.',
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap">
+          {row.original.truckRegistration || row.original.truck || '—'}
+        </span>
+      ),
+    },
+    {
+      accessorKey: 'weightKg',
+      header: 'Weight / Bag',
+      cell: ({ row }) => {
+        const { weightKg, entryQty, entryUnit } = row.original;
+        if (!weightKg) return '—';
+        const showBag = entryQty && entryUnit && !/^kg$/i.test(String(entryUnit).trim());
+        if (!showBag) return formatKg(weightKg);
+        const qtyLabel = Number(entryQty).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        return (
+          <div className="leading-tight whitespace-nowrap">
+            <div>{formatKg(weightKg)}</div>
+            <div className="text-[11px] text-slate-500">{qtyLabel} × {entryUnit}</div>
+          </div>
+        );
+      },
     },
     { accessorKey: 'desc', header: 'Description' },
     {
@@ -207,9 +232,26 @@ export function PartyLedgerPage() {
         if (ev.id === 'BAL-FWD') return <span className="text-[var(--erp-muted)]">—</span>;
         if (!ev.source || !ev.obligation) {
           return ev.ref && ev.ref !== '—' ? (
-            <Button size="sm" onClick={() => navigate(`/documents/auto/${ev.ref}`)}>
-              Voucher
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" onClick={() => navigate(`/documents/auto/${ev.ref}`)}>
+                Voucher
+              </Button>
+              {statement?.party && (
+                <Button
+                  size="sm"
+                  title={getEntityRoleTooltip(statement.party.type)}
+                  aria-label={getEntityRoleTooltip(statement.party.type)}
+                  onClick={() =>
+                    setViewEntity({
+                      ...statement.party,
+                      outstandingLabel: statement.closingLabel,
+                    })
+                  }
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
           ) : (
             <span className="text-[var(--erp-muted)]">—</span>
           );
@@ -237,6 +279,23 @@ export function PartyLedgerPage() {
             {ob.tripId && (
               <Button size="sm" onClick={() => navigate(`/trips/${ob.tripId}`)}>
                 Trip
+              </Button>
+            )}
+            {statement?.party && (
+              <Button
+                size="sm"
+                title={getEntityRoleTooltip(statement.party.type)}
+                aria-label={getEntityRoleTooltip(statement.party.type)}
+                onClick={() =>
+                  setViewEntity({
+                    ...statement.party,
+                    tripId: ob.tripId,
+                    docRef: ev.displayDocRef || ev.docRef || ob.ref,
+                    outstandingLabel: statement.closingLabel,
+                  })
+                }
+              >
+                <Eye className="h-3.5 w-3.5" />
               </Button>
             )}
             {ob.docKind === 'Sale' ? (
@@ -465,6 +524,7 @@ export function PartyLedgerPage() {
         </div>
       </SectionPanel>
 
+      <EntityDetailsDialog entity={viewEntity} onClose={() => setViewEntity(null)} />
       <PartyProfileDialog
         key={party.id}
         party={party}

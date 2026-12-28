@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plus, Eye } from 'lucide-react';
 import { erpService } from '@/services';
 import { LEDGER_ROLES } from '@/app/navigation';
 import { todayKarachi } from '@/domain/dates';
@@ -13,6 +13,7 @@ import { FilterBar } from '@/components/shared/FilterBar';
 import { DataTable } from '@/components/shared/DataTable';
 import { MoneyCell } from '@/components/shared/MoneyCell';
 import { LoadingState } from '@/components/shared/LoadingState';
+import { EntityDetailsDialog, getEntityRoleTooltip } from '@/components/shared/EntityDetailsDialog';
 import { PartyProfileDialog } from './PartyProfileDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,7 @@ export function PartyDirectoryPage() {
   const [search, setSearch] = useState('');
   const [balanceSide, setBalanceSide] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  const [viewEntity, setViewEntity] = useState(null);
 
   const roleMeta = LEDGER_ROLES.find((r) => r.slug === roleSlug) || null;
   const internalRole = roleMeta?.internalType || '';
@@ -390,6 +392,7 @@ export function PartyDirectoryPage() {
         open={addOpen}
         onOpenChange={setAddOpen}
       />
+      <EntityDetailsDialog entity={viewEntity} onClose={() => setViewEntity(null)} />
     </div>
   );
 }
