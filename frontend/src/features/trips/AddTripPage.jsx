@@ -1735,6 +1735,21 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         : '—'}
                     </td>
                   </tr>
+                  {isEdit && (existingTrip?.storeName || existingTrip?.storeReceivedBags != null) && (
+                    <tr className="border-b border-[var(--erp-border)]">
+                      <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Store Actual Bags</td>
+                      <td className="px-3.5 py-2.5 text-right font-medium">
+                        {existingTrip?.storeReceivedBags != null
+                          ? `${Number(existingTrip.storeReceivedBags).toLocaleString('en-US')} Bags${
+                              existingTrip.storeRemainingBags != null &&
+                              existingTrip.storeRemainingBags !== existingTrip.storeReceivedBags
+                                ? ` (${Number(existingTrip.storeRemainingBags).toLocaleString('en-US')} remaining)`
+                                : ''
+                            }`
+                          : 'Uncounted'}
+                      </td>
+                    </tr>
+                  )}
                   <tr className="border-b border-[var(--erp-border)]">
                     <td className="px-3.5 py-2.5 text-[var(--erp-muted)]">Initial position</td>
                     <td className="px-3.5 py-2.5 text-right font-medium">{draft.position}</td>
