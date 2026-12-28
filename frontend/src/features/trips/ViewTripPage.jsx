@@ -412,6 +412,16 @@ export function ViewTripPage() {
             <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
             <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
           </div>
+          <div>
+            <div className="text-[11px] text-[var(--erp-muted)]">Store Actual Bags</div>
+            <div className="font-semibold">
+              {trip.storeReceivedBags != null
+                ? `${Number(trip.storeReceivedBags).toLocaleString('en-US')} Bags`
+                : trip.storeName
+                  ? 'Uncounted'
+                  : '—'}
+            </div>
+          </div>
         </div>
       </SectionPanel>
 

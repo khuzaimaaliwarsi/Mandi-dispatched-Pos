@@ -4,7 +4,7 @@ const sum = (rows, fn) => rows.reduce((a, row) => add(a, fn(row)), D(0));
 const date = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : v?.slice(0, 10);
 
 export async function enrichTripRead(db, id, trip) {
-    const [payments, credits, rd, holding, stock, voids, saleDates] = await Promise.all([
+    const [payments, credits, rd, holding, stock, voids, saleDates, storeBags] = await Promise.all([
         db.query(`SELECT o.source_document_id, o.id AS obligation_id, va.allocation_kind, va.amount,
             v.cash_bank_account_id, cb.name AS method, d.display_code, e.effective_date
             FROM public.obligations o JOIN public.voucher_allocations va ON va.obligation_id=o.id
@@ -28,6 +28,10 @@ export async function enrichTripRead(db, id, trip) {
             [id]
         ),
         db.query(`SELECT s.document_id,e.effective_date FROM public.rd_sale_updates s JOIN public.posting_events e ON e.document_id=s.document_id WHERE s.trip_id=$1`,[id]),
+        db.query(`SELECT COUNT(r.id)::int AS receipt_count, COUNT(b.received_bags)::int AS counted_count, SUM(b.received_bags)::int AS total_bags
+            FROM public.commodity_store_receipts r
+            LEFT JOIN public.commodity_store_bag_counts b ON b.receipt_id = r.id
+            WHERE r.source_trip_id = $1`, [id]),
     ]);
     const paid = (doc) => payments.rows.filter(p => p.source_document_id===doc && ['SETTLEMENT','REVERSAL'].includes(p.allocation_kind)).map(p => ({...p, amount: toFixed2(p.allocation_kind==='REVERSAL' ? D(p.amount).negated() : p.amount), date: date(p.effective_date)}));
     const goods = trip.goods.map(g => {
@@ -65,5 +69,7 @@ export async function enrichTripRead(db, id, trip) {
     const allocationIds = (trip.rd_allocations || []).map(a => a.rdPartyId);
     const allocationParties = allocationIds.length ? await db.query('SELECT id,name,business FROM public.parties WHERE id=ANY($1::uuid[])', [allocationIds]) : { rows: [] };
     const rdAllocations = (trip.rd_allocations || []).map(a => ({ ...a, ...allocationParties.rows.find(p => p.id === a.rdPartyId) }));
-    return {...trip,rdAllocations,id,driverPhone:trip.driver_phone||'',code:trip.display_code,date:date(trip.registered_date),truck:trip.truck_registration,from:trip.origin_city,to:trip.destination_city,rd:rd.rows[0]||null,storeName:store?.store_name,storeOwner:store?.owner_name,storeLocation:store?.location,storePhone:store?.phone,dispatchDate:date(dispatch?.actual_date),dispatchAt:dispatch?.actual_at instanceof Date?dispatch.actual_at.toISOString():dispatch?.actual_at,arrivalDate:date(arrival?.actual_date),goods,expenses,sales,issues,totals};
+    const sb = storeBags.rows[0];
+    const storeReceivedBags = sb && sb.receipt_count > 0 && sb.counted_count === sb.receipt_count ? sb.total_bags : null;
+    return {...trip,rdAllocations,id,driverPhone:trip.driver_phone||'',code:trip.display_code,date:date(trip.registered_date),truck:trip.truck_registration,from:trip.origin_city,to:trip.destination_city,rd:rd.rows[0]||null,storeName:store?.store_name,storeOwner:store?.owner_name,storeLocation:store?.location,storePhone:store?.phone,storeReceivedBags,dispatchDate:date(dispatch?.actual_date),dispatchAt:dispatch?.actual_at instanceof Date?dispatch.actual_at.toISOString():dispatch?.actual_at,arrivalDate:date(arrival?.actual_date),goods,expenses,sales,issues,totals};
 }
