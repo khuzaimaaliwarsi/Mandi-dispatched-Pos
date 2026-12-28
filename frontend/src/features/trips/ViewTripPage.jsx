@@ -30,7 +30,7 @@ function formatPurchaseParticulars(goods, weightKg) {
   const unit = goods.entryUnit || 'KG';
   const weight = D(weightKg).toFixed();
   const isKg = unit.trim().toUpperCase() === 'KG' && D(exactQty).eq(weight);
-  return `${goods.commodity} — ${qty} × ${unit}${isKg ? '' : ` (${weight} KG)`}`;
+  return `${goods.commodity} — ${qty} × ${unit}${isKg ? '' : ` (${formatKg(weight)})`}`;
 }
 
 export function ViewTripPage() {
@@ -406,11 +406,11 @@ export function ViewTripPage() {
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Registered Load</div>
-            <div className="font-semibold" title={trip.registered_load ? D(trip.registered_load.quantity).toFixed() : undefined}>{trip.registered_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.registered_load.quantity).toFixed()) : D(trip.registered_load.quantity).toFixed()}${trip.registered_load.unitName === 'KG' ? ' ' : ' × '}${trip.registered_load.unitName}` : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
+            <div className="font-semibold" title={trip.registered_load ? D(trip.registered_load.quantity).toFixed() : undefined}>{trip.registered_load ? (trip.registered_load.unitName === 'KG' ? formatKg(trip.registered_load.quantity) : `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.registered_load.quantity).toFixed()) : D(trip.registered_load.quantity).toFixed()} × ${trip.registered_load.unitName}`) : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
-            <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()}${trip.dispatch_load.unitName === 'KG' ? ' ' : ' × '}${trip.dispatch_load.unitName}` : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
+            <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>{trip.dispatch_load ? (trip.dispatch_load.unitName === 'KG' ? formatKg(trip.dispatch_load.quantity) : `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()} × ${trip.dispatch_load.unitName}`) : trip.storeDispatch ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)` : '—'}</div>
           </div>
           <div>
             <div className="text-[11px] text-[var(--erp-muted)]">Store Actual Bags</div>

@@ -1724,7 +1724,10 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                       Total commodity weight
                     </td>
                     <td className="px-3.5 py-2.5 text-right font-medium">
-                      {summary.totalWeightKg} KG
+                      {Number(summary.totalWeightKg).toLocaleString('en-US', {
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      KG
                     </td>
                   </tr>
                   <tr className="border-b border-[var(--erp-border)]">

@@ -1,7 +1,7 @@
 import { cents, summarizeParty, loadLedgerRows, assertJournalReconciliation } from './partyLedgerReadModel.js';
 const zero = 0n;
 const money = n => `${n<zero?'-':''}${(n<zero?-n:n)/100n}.${String((n<zero?-n:n)%100n).padStart(2,'0')}`;
-const label = n => n===zero?'0.00 Balanced':`${money(n<zero?-n:n)} ${n>zero?'Receivable':'Payable'}`;
+const label = n => n===zero?'0.00 Balanced':`${money(n<zero?-n:n).replace(/\B(?=(\d{3})+\.)/g, ',')} ${n>zero?'Receivable':'Payable'}`;
 const roles = {Receiver:'RD','Bardana Vendor':'Bardana Supplier','Bardana Customer':'Bardana Client'};
 const fields = ['openingNet','grossBilled','returnsTotal','totalBilled','totalPaid','grossReceived','refundPaid','totalReceived','receivable','payable'];
 export function projectPartyGeneralLedger(parties, events, {from='',to,role='',balanceType='',search=''}) {
