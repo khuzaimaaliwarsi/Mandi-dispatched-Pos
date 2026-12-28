@@ -30,7 +30,7 @@ function formatPurchaseParticulars(goods, weightKg) {
   const unit = goods.entryUnit || 'KG';
   const weight = D(weightKg).toFixed();
   const isKg = unit.trim().toUpperCase() === 'KG' && D(exactQty).eq(weight);
-  return `${goods.commodity} — ${qty} ${unit}${isKg ? '' : ` (${weight} KG)`}`;
+  return `${goods.commodity} — ${qty} × ${unit}${isKg ? '' : ` (${weight} KG)`}`;
 }
 
 export function ViewTripPage() {
