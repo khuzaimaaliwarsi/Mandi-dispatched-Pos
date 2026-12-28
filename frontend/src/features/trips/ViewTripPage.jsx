@@ -416,7 +416,12 @@ export function ViewTripPage() {
             <div className="text-[11px] text-[var(--erp-muted)]">Store Actual Bags</div>
             <div className="font-semibold">
               {trip.storeReceivedBags != null
-                ? `${Number(trip.storeReceivedBags).toLocaleString('en-US')} Bags`
+                ? `${Number(trip.storeReceivedBags).toLocaleString('en-US')} Bags${
+                    trip.storeRemainingBags != null &&
+                    trip.storeRemainingBags !== trip.storeReceivedBags
+                      ? ` (${Number(trip.storeRemainingBags).toLocaleString('en-US')} remaining)`
+                      : ''
+                  }`
                 : trip.storeName
                   ? 'Uncounted'
                   : '—'}

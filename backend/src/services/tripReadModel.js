@@ -28,9 +28,18 @@ export async function enrichTripRead(db, id, trip) {
             [id]
         ),
         db.query(`SELECT s.document_id,e.effective_date FROM public.rd_sale_updates s JOIN public.posting_events e ON e.document_id=s.document_id WHERE s.trip_id=$1`,[id]),
-        db.query(`SELECT COUNT(r.id)::int AS receipt_count, COUNT(b.received_bags)::int AS counted_count, SUM(b.received_bags)::int AS total_bags
+        db.query(`SELECT COUNT(r.id)::int AS receipt_count,
+                         COUNT(b.received_bags)::int AS counted_count,
+                         SUM(b.received_bags)::int AS total_bags,
+                         COALESCE(SUM(disp.dispatched_bags), 0)::int AS dispatched_bags
             FROM public.commodity_store_receipts r
             LEFT JOIN public.commodity_store_bag_counts b ON b.receipt_id = r.id
+            LEFT JOIN (
+                SELECT dl.receipt_id, SUM(d.actual_loaded_bags)::int AS dispatched_bags
+                FROM public.commodity_store_dispatch_lines dl
+                JOIN public.commodity_store_dispatches d ON d.document_id = dl.dispatch_id
+                GROUP BY dl.receipt_id
+            ) disp ON disp.receipt_id = r.id
             WHERE r.source_trip_id = $1`, [id]),
     ]);
     const paid = (doc) => payments.rows.filter(p => p.source_document_id===doc && ['SETTLEMENT','REVERSAL'].includes(p.allocation_kind)).map(p => ({...p, amount: toFixed2(p.allocation_kind==='REVERSAL' ? D(p.amount).negated() : p.amount), date: date(p.effective_date)}));
@@ -71,5 +80,6 @@ export async function enrichTripRead(db, id, trip) {
     const rdAllocations = (trip.rd_allocations || []).map(a => ({ ...a, ...allocationParties.rows.find(p => p.id === a.rdPartyId) }));
     const sb = storeBags.rows[0];
     const storeReceivedBags = sb && sb.receipt_count > 0 && sb.counted_count === sb.receipt_count ? sb.total_bags : null;
-    return {...trip,rdAllocations,id,driverPhone:trip.driver_phone||'',code:trip.display_code,date:date(trip.registered_date),truck:trip.truck_registration,from:trip.origin_city,to:trip.destination_city,rd:rd.rows[0]||null,storeName:store?.store_name,storeOwner:store?.owner_name,storeLocation:store?.location,storePhone:store?.phone,storeReceivedBags,dispatchDate:date(dispatch?.actual_date),dispatchAt:dispatch?.actual_at instanceof Date?dispatch.actual_at.toISOString():dispatch?.actual_at,arrivalDate:date(arrival?.actual_date),goods,expenses,sales,issues,totals};
+    const storeRemainingBags = storeReceivedBags != null ? Math.max(0, storeReceivedBags - (sb.dispatched_bags || 0)) : null;
+    return {...trip,rdAllocations,id,driverPhone:trip.driver_phone||'',code:trip.display_code,date:date(trip.registered_date),truck:trip.truck_registration,from:trip.origin_city,to:trip.destination_city,rd:rd.rows[0]||null,storeName:store?.store_name,storeOwner:store?.owner_name,storeLocation:store?.location,storePhone:store?.phone,storeReceivedBags,storeRemainingBags,dispatchDate:date(dispatch?.actual_date),dispatchAt:dispatch?.actual_at instanceof Date?dispatch.actual_at.toISOString():dispatch?.actual_at,arrivalDate:date(arrival?.actual_date),goods,expenses,sales,issues,totals};
 }
