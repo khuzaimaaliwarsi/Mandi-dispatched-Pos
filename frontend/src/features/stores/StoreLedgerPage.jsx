@@ -33,7 +33,7 @@ export function StoreLedgerDirectory() {
     { accessorKey: 'location', header: 'Location', cell: ({ row }) => row.original.location || '—' },
     ...[['truck_numbers','Truck No'],['lot_numbers','Lot No'],['commodities','Commodity'],['varieties','Variety']].map(([key, header]) => ({
       accessorKey: key, header, cell: ({ row }) => key === 'truck_numbers' && row.original[key]
-        ? <div>{row.original[key].split(',').map(truck => <div key={truck.trim()}>{truck.trim()}</div>)}</div>
+        ? <div className="whitespace-nowrap">{row.original[key].split(',').map(truck => <div key={truck.trim()}>{truck.trim()}</div>)}</div>
         : row.original[key] || '—'
     })),
     ...[['stock_in_bags','Bags In'],['truck_out_bags','Bags Out'],['available_bags','Bags Remaining']].map(([key, header]) => ({
@@ -111,7 +111,7 @@ export function StoreLedgerStatement() {
     { accessorKey: 'lot_number', header: 'Lot No', cell: ({ row }) => row.original.lot_number || '—' },
     { accessorKey: 'commodity', header: 'Commodity' },
     { accessorKey: 'variety', header: 'Variety', cell: ({ row }) => row.original.variety || '—' },
-    { accessorKey: 'truck_registration', header: 'Truck No', cell: ({ row }) => row.original.truck_registration || '—' },
+    { accessorKey: 'truck_registration', header: 'Truck No', cell: ({ row }) => <span className="whitespace-nowrap">{row.original.truck_registration || '—'}</span> },
     { id: 'confirmBags', header: 'Receipt count', cell: ({ row }) => row.original.movement_type === 'STOCK_IN' && row.original.in_bags == null && row.original.receipt_id
       ? <ConfirmStoreBags storeId={storeId} receiptId={row.original.receipt_id} /> : '—' },
     ...[['in_bags','Bags In'],['out_bags','Bags Out'],['bag_balance','Bags Remaining']].map(([key, header]) => ({
