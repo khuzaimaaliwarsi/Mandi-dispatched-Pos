@@ -34,5 +34,7 @@ export function buildStoreStatement(movements, { from = '', to = '' } = {}) {
 }
 export function formatKg(value) {
   const n = Number(value || 0);
-  return Number.isFinite(n) ? n.toLocaleString('en-PK', { maximumFractionDigits: 6 }) + ' KG' : '—';
+  if (!Number.isFinite(n)) return '—';
+  const rounded = Number(n.toFixed(2));
+  return `${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })} KG`;
 }
