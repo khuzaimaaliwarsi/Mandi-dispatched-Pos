@@ -55,9 +55,10 @@ export function EntityDetailsDialog({ entity, onClose }) {
         const calc = calcPurchaseLine(g);
         const amt = D(calc.purchaseAmount || 0);
         const paid = Array.isArray(g.payments) ? sumPaid(g.payments) : D(g.paid || 0);
+        const qtyLabel = Number(g.entryQty || calc.weightKg).toLocaleString('en-US', { maximumFractionDigits: 2 });
         partyLines.push({
           category: 'Supplier',
-          particulars: `${g.commodity} — ${D(g.entryQty || calc.weightKg).toFixed()} × ${g.entryUnit || 'KG'} (${formatKg(calc.weightKg)})`,
+          particulars: `${g.commodity} — ${qtyLabel} × ${g.entryUnit || 'KG'} (${formatKg(calc.weightKg)})`,
           amount: toFixed2(amt),
           paid: toFixed2(paid),
           outstanding: toFixed2(amt.minus(paid)),
