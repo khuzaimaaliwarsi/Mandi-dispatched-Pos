@@ -315,8 +315,9 @@ export function PartyLedgerPage() {
     },
   ];
 
-  // Prepend Balance Forward row for clean statement table
+  // Show newest entries first while preserving chronologically calculated running balances.
   const tableRows = [
+    ...[...events].reverse(),
     {
       id: 'BAL-FWD',
       date: '—',
@@ -329,7 +330,6 @@ export function PartyLedgerPage() {
       currentDue: null,
       source: false,
     },
-    ...events,
   ];
 
   const totals = {

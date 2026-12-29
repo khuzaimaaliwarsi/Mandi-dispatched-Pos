@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { D, sub, sumBy, toFixed2 } from '@/domain/money';
 import { todayKarachi } from '@/domain/dates';
+import { canCloseTrip, getPendingBardanaQty } from '@/domain/trips';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
 import { DataTable } from '@/components/shared/DataTable';
@@ -33,6 +34,8 @@ export function SaafiBikriPage() {
   const [arrivalConfirm, setArrivalConfirm] = useState({ open: false, receiveAfter: false });
   const [settlementConfig, setSettlementConfig] = useState(null);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeError, setCloseError] = useState('');
 
   const { data: trip, isLoading } = useQuery({
     queryKey: ['trips', 'detail', tripId],
@@ -84,6 +87,20 @@ export function SaafiBikriPage() {
     },
     onError: (err) => {
       setAttachError(err.message || 'Unable to remove attachment.');
+    },
+  });
+
+  const closeMutation = useMutation({
+    mutationFn: () => erpService.trips.close(tripId, { effectiveDate: todayKarachi() }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['trips'] });
+      queryClient.invalidateQueries({ queryKey: ['saafi'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setCloseOpen(false);
+      setCloseError('');
+    },
+    onError: (err) => {
+      setCloseError(err.message || 'Unable to close trip.');
     },
   });
 
@@ -314,6 +331,8 @@ export function SaafiBikriPage() {
   ];
 
   const hasAnyReceivable = Number(totals.tripReceivable) > 0.005;
+  const closable = canCloseTrip(trip, trip.issues);
+  const pendingBardana = getPendingBardanaQty(trip.issues);
 
   return (
     <div className="space-y-4">
@@ -322,6 +341,25 @@ export function SaafiBikriPage() {
         description="Record progressive sales updates received from the RD."
         actions={
           <>
+            {trip.status === 'Arrived' && (
+              <Button
+                variant="success"
+                disabled={!closable}
+                title={
+                  closable
+                    ? 'Close trip and recognize revenue/cost'
+                    : pendingBardana > 0
+                      ? `Reconcile ${pendingBardana} pending Bardana piece(s) first`
+                      : 'Record Saafi Bikri and RD before closing'
+                }
+                onClick={() => {
+                  setCloseError('');
+                  setCloseOpen(true);
+                }}
+              >
+                Close Trip
+              </Button>
+            )}
             <Button onClick={() => navigate('/trips')}>Back to trips</Button>
             <Button onClick={() => navigate(`/trips/${trip.id}`)}>View trip</Button>
           </>
@@ -597,6 +635,20 @@ export function SaafiBikriPage() {
           if (!o) setSettlementConfig(null);
         }}
         {...settlementConfig}
+      />
+
+      <ConfirmAction
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        title={`Close Trip — ${trip.code || trip.display_code || trip.id}`}
+        message={
+          closeError ||
+          `Closing this trip will recognize Rs. ${formatPkr(totals.netSaafiBikri)} Saafi Bikri revenue and Rs. ${formatPkr(totals.tripCost)} trip cost in the accounting ledger, and lock source costs/sales. Post-close settlements remain enabled.`
+        }
+        confirmLabel="Confirm Close Trip"
+        variant="success"
+        busy={closeMutation.isPending}
+        onConfirm={() => closeMutation.mutate()}
       />
 
       <TripPaymentsDialog
