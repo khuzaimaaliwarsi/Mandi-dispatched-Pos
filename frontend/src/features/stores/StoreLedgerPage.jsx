@@ -139,14 +139,6 @@ export function StoreLedgerStatement() {
         <DataTable columns={columns} data={rows} getRowId={r => r.id} scrollLabel="Store stock statement"
           totalsRow={{ reference: 'Total', movement_type: 'Closing balance', in_kg: formatKg(statement.received),
             out_kg: formatKg(statement.dispatched), balance: formatKg(statement.closing) }} />
-        <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[['Opening bags',statement.bagOpening],['Bags in',statement.bagsIn],['Bags out',statement.bagsOut],['Remaining bags',statement.bagClosing]].map(([label,value]) =>
-            <div key={label}><div className="text-xs text-[var(--erp-muted)]">{label}</div><strong>{value == null ? 'Uncounted' : value}</strong></div>)}
-        </div>
-        <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-3 border-t border-[var(--erp-border)]">
-          {[['Opening stock',statement.opening],['Stock in',statement.received],['Truck out',statement.dispatched],['Closing stock',statement.closing]].map(([label,value]) =>
-            <div key={label}><div className="text-xs text-[var(--erp-muted)]">{label}</div><strong>{formatKg(value)}</strong></div>)}
-        </div>
       </>}
     </SectionPanel>
   </div>;
