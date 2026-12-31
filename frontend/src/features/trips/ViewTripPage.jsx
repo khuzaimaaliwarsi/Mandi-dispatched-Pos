@@ -207,6 +207,13 @@ export function ViewTripPage() {
           : `Rate ${formatPostedRate(cr.newEntryRate)}`
         : '';
     const crParts = [cr.displayCode];
+    if (cr.newWeightKg) {
+      const qtyText =
+        cr.newEntryQty && cr.unitLabel && !/^kg$/i.test(String(cr.unitLabel).trim())
+          ? `${Number(cr.newEntryQty).toLocaleString('en-US', { maximumFractionDigits: 2 })} × ${cr.unitLabel} `
+          : '';
+      crParts.push(`${qtyText}(${formatKg(cr.newWeightKg)})`);
+    }
     if (rateText) crParts.push(rateText);
     if (cr.reason) crParts.push(cr.reason);
     costRows.push({

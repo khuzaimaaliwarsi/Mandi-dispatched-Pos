@@ -166,6 +166,7 @@ export async function enrichTripRead(db, id, trip) {
     });
     const costCredits = creditDetails.rows.map(r => {
         const ch = changeByDocCode.get(r.display_code);
+        const srcLine = ch?.id ? trip.goods.find(g => g.document_id === ch.id) : null;
         return {
             id: r.id,
             obligationId: r.obligation_id,
@@ -178,6 +179,9 @@ export async function enrichTripRead(db, id, trip) {
             amount: toFixed2(r.amount),
             displayCode: r.display_code,
             reason: r.reason || '',
+            newWeightKg: ch?.newWeightKg ?? null,
+            newEntryQty: ch?.newEntryQty ?? null,
+            unitLabel: ch?.newUnitLabel || srcLine?.unit_label_snapshot || null,
             oldEntryRate: ch?.oldEntryRate ?? null,
             newEntryRate: ch?.newEntryRate ?? null,
             effectiveDate: date(r.effective_date),
