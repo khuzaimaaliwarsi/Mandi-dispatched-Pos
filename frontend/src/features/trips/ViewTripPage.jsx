@@ -515,13 +515,11 @@ export function ViewTripPage() {
             <div className="text-[11px] text-[var(--erp-muted)]">Actual Dispatched Load</div>
             <div className="font-semibold" title={trip.dispatch_load ? D(trip.dispatch_load.quantity).toFixed() : undefined}>
               {trip.dispatch_load
-                ? `${trip.dispatch_load.unitName === 'KG'
+                ? trip.dispatch_load.bagCount != null && Number(trip.dispatch_load.bagCount) > 0
+                  ? `${Number(trip.dispatch_load.bagCount).toLocaleString('en-PK')} Bags (actual)`
+                  : trip.dispatch_load.unitName === 'KG'
                     ? formatKg(trip.dispatch_load.quantity)
-                    : `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()} × ${trip.dispatch_load.unitName}`}${
-                    trip.dispatch_load.bagCount != null && Number(trip.dispatch_load.bagCount) > 0
-                      ? ` (${Number(trip.dispatch_load.bagCount).toLocaleString('en-PK')} actual)`
-                      : ''
-                  }`
+                    : `${(trip.goods || []).some(hasWeightInput) ? formatOperationalQuantity(D(trip.dispatch_load.quantity).toFixed()) : D(trip.dispatch_load.quantity).toFixed()} × ${trip.dispatch_load.unitName}`
                 : trip.storeDispatch
                   ? `${trip.storeDispatch.actualLoadedBags} Bags (actual)`
                   : '—'}
