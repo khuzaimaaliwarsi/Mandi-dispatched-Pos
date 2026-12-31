@@ -117,9 +117,15 @@ export function TripsListPage() {
         }
         const load = getTripListLoad(trip);
         if (!load) return '—';
+        const dispatchedKg = trip.storeDispatch?.dispatchedWeightKg;
         return (
           <div title={`${load.exactQuantity} × ${load.unitName}`}>
             <div className="font-medium">{load.text}</div>
+            {dispatchedKg != null && Number.isFinite(Number(dispatchedKg)) && (
+              <div className="text-[11px] text-[var(--erp-muted)]">
+                {formatKg(dispatchedKg)} dispatched
+              </div>
+            )}
           </div>
         );
       },
