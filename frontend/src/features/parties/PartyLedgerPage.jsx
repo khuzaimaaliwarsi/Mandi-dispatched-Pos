@@ -199,6 +199,15 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
       header: 'Description',
       cell: ({ row }) => {
         const text = String(row.original.desc || '');
+        const detail = row.original.expenseDetail;
+        if (detail) {
+          return (
+            <div className="leading-tight whitespace-nowrap">
+              <div>{text}</div>
+              <div className="text-[11px] text-slate-500">{detail}</div>
+            </div>
+          );
+        }
         const match = text.match(/^(Trip edit [^:]+):\s*([\d.]+)\s*(?:->|→)\s*([\d.]+)$/i);
         if (!match) return text;
         return (

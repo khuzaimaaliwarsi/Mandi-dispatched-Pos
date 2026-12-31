@@ -69,7 +69,7 @@ export function buildStatement(party, rows, {from = '', to, currentDate}) {
         dr += debit; cr += credit;
         const source = r.action === 'ORIGIN';
         const ob = source ? { id: r.obligation_id, ref: r.source_id, receipt: r.direction === 'AR', tripId: r.trip_id, desc: r.description, sourceType: opening(r) ? 'Opening' : r.trip_id ? 'Trip' : 'Inventory', docKind: r.obligation_kind === 'POS_SALE' ? 'Sale' : '' } : null;
-        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, tripId: r.trip_id || null, action: r.action, truckRegistration: r.truck_registration || null, weightKg: r.weight_kg ?? null, entryQty: r.entry_qty ?? null, entryUnit: r.unit_label_snapshot || null, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
+        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, tripId: r.trip_id || null, action: r.action, truckRegistration: r.truck_registration || null, weightKg: r.weight_kg ?? null, entryQty: r.entry_qty ?? null, entryUnit: r.unit_label_snapshot || null, expenseDetail: r.expense_detail || null, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
     }
     for (const r of byDate(rows, to)) {
         if (r.action === 'REFUND') {
@@ -152,12 +152,17 @@ export async function loadLedgerRows(db, partyIds) {
                  AND mod(rsu.sold_kg, NULLIF(t.dispatch_load->>'kgPerUnit', '')::numeric) = 0
                 THEN t.dispatch_load->>'unitName'
             ELSE NULL
-        END AS unit_label_snapshot
+        END AS unit_label_snapshot,
+        CASE
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'TRIP_EXPENSE' THEN NULLIF(BTRIM(te.details), '')
+            ELSE NULL
+        END AS expense_detail
       FROM events ev
       LEFT JOIN public.trips t ON t.document_id = ev.trip_id
       LEFT JOIN public.trip_purchase_lines pl ON pl.document_id = ev.source_id
       LEFT JOIN public.trip_brokerage tb ON tb.document_id = ev.source_id
       LEFT JOIN public.trip_purchase_lines bpl ON bpl.document_id = tb.purchase_line_id
+      LEFT JOIN public.trip_expenses te ON te.document_id = ev.source_id
       LEFT JOIN public.rd_sale_updates rsu ON rsu.document_id = ev.source_id
       LEFT JOIN LATERAL (
           SELECT (ch->>'newWeightKg')::numeric AS new_weight_kg,
