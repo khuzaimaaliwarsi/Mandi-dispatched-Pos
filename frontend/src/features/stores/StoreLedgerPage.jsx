@@ -129,7 +129,12 @@ export function StoreLedgerStatement() {
   if (storePending || isPending) return <LoadingState label="Loading store ledger..." />;
   if (storeError || isError) return <SectionPanel title="Store ledger unavailable"><p role="alert">{(storeErr || error)?.message}</p><Button onClick={() => refetch()}>Retry</Button></SectionPanel>;
   if (!store) return <SectionPanel title="Store not found"><Button onClick={() => navigate('/ledgers/stores')}>Back to stores</Button></SectionPanel>;
-  const rows = statement ? [{ id: 'opening', date: '—', reference: '—', source_trip_code: 'Opening balance', movement_type: '', commodity: '—', in_kg: '0', out_kg: '0', balance: statement.opening, bag_balance: statement.bagOpening }, ...statement.rows] : [];
+  const rows = statement
+    ? [
+        ...[...statement.rows].reverse(),
+        { id: 'opening', date: '—', reference: '—', source_trip_code: 'Opening balance', movement_type: '', commodity: '—', in_kg: '0', out_kg: '0', balance: statement.opening, bag_balance: statement.bagOpening },
+      ]
+    : [];
   // Opening row has a separate label in the Type column.
   columns[2].cell = ({ row }) => row.original.id === 'opening' ? 'Balance forward' : row.original.movement_type === 'STOCK_IN' ? 'Stock In' : 'Truck Out';
   columns[3].cell = ({ row }) => row.original.id === 'opening' ? '—' : row.original.source_trip_code;

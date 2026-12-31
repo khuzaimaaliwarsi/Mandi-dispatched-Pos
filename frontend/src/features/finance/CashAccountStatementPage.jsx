@@ -111,6 +111,7 @@ export function CashAccountStatementPage() {
   ];
 
   const tableRows = [
+    ...[...statement.rows].reverse(),
     {
       id: 'OP-BAL',
       date: '—',
@@ -122,7 +123,6 @@ export function CashAccountStatementPage() {
       credit: '0.00',
       running: statement.opening,
     },
-    ...statement.rows,
   ];
 
   const totals = {
