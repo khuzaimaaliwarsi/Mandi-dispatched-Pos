@@ -39,7 +39,7 @@ export function projectPartyGeneralLedger(parties, events, {from='',to,role='',b
   return {rows,totals};
 }
 export async function readPartyGeneralLedger(db, filters) {
-  const {rows:parties}=await db.query('SELECT id,name,business,phone,ledger_role FROM public.parties ORDER BY name,id');
+  const {rows:parties}=await db.query('SELECT id,name,business,phone,ledger_role FROM public.parties ORDER BY created_at DESC, name ASC, id DESC');
   const ids=parties.map(p=>p.id);
   const events=await loadLedgerRows(db,ids);
   await assertJournalReconciliation(db,ids,events,filters.to);

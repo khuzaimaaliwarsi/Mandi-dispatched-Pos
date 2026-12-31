@@ -24,7 +24,7 @@ export async function listParties(dbPool, { role = '', active = '', search = '' 
         `SELECT p.id, p.name, p.business, p.phone, p.address, p.ledger_role, p.active, p.created_at
          FROM public.parties p
          ${where}
-         ORDER BY p.name ASC`,
+         ORDER BY p.created_at DESC, p.name ASC`,
         params
     );
     return res.rows;
