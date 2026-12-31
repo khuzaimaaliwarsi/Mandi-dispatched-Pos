@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { Dialog } from '@/components/ui/dialog';
-import { formatPkr } from '@/lib/formatters';
+import { MoneyCell } from '@/components/shared/MoneyCell';
 import { formatKg } from '@/domain/storeLedger.mjs';
 import { D, toFixed2 } from '@/domain/money';
 import { calcPurchaseLine } from '@/domain/trips';
@@ -193,9 +193,18 @@ export function EntityDetailsDialog({ entity, onClose }) {
               : cr.obligationKind === 'SUPPLIER_PURCHASE'
                 ? 'Supplier Credit'
                 : 'Expense Credit';
+          const crParts = [cr.displayCode];
+          if (cr.newWeightKg) {
+            const qtyText =
+              cr.newEntryQty && cr.unitLabel && !/^kg$/i.test(String(cr.unitLabel).trim())
+                ? `${Number(cr.newEntryQty).toLocaleString('en-US', { maximumFractionDigits: 2 })} × ${cr.unitLabel} `
+                : '';
+            crParts.push(`${qtyText}(${formatKg(cr.newWeightKg)})`);
+          }
+          if (cr.reason) crParts.push(cr.reason);
           partyLines.push({
             category,
-            particulars: `${cr.displayCode}${cr.reason ? ` · ${cr.reason}` : ''}`,
+            particulars: crParts.join(' · '),
             amount: negAmt,
             paid: '0.00',
             outstanding: negAmt,
@@ -279,10 +288,14 @@ export function EntityDetailsDialog({ entity, onClose }) {
                           <tr key={idx}>
                             <td className="px-2.5 py-1.5 whitespace-nowrap">{ln.category}</td>
                             <td className="px-2.5 py-1.5 whitespace-nowrap">{ln.particulars}</td>
-                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatPkr(ln.amount)}</td>
-                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatPkr(ln.paid)}</td>
+                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                              <MoneyCell value={ln.amount} />
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                              <MoneyCell value={ln.paid} />
+                            </td>
                             <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap">
-                              {formatPkr(ln.outstanding)}
+                              <MoneyCell value={ln.outstanding} />
                             </td>
                           </tr>
                         ))}
