@@ -78,7 +78,11 @@ export async function listCommodityStores(db) {
              JOIN public.trips t ON t.document_id = r.source_trip_id
              WHERE r.store_id = s.id AND t.status = 'At Store') AS held_weight_kg
         FROM public.commodity_stores s
-        ORDER BY s.created_at DESC, lower(s.name), lower(s.location), s.id DESC
+        ORDER BY GREATEST(
+            s.created_at,
+            COALESCE((SELECT MAX(r.created_at) FROM public.commodity_store_receipts r WHERE r.store_id = s.id), s.created_at),
+            COALESCE((SELECT MAX(d.created_at) FROM public.commodity_store_dispatches d WHERE d.store_id = s.id), s.created_at)
+        ) DESC, lower(s.name), lower(s.location), s.id DESC
     `);
     return result.rows;
 }
