@@ -5,7 +5,7 @@ import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
 import { D, sumBy, toFixed2 } from '@/domain/money';
 import { registeredTripRoute, registeredTripsCostTotal } from '@/domain/registeredTripsPresentation.mjs';
-import { canStartTrip } from '@/domain/trips';
+import { calcPurchaseLine, canStartTrip } from '@/domain/trips';
 import { getTripListLoad } from '@/domain/tripListLoad.mjs';
 import { formatKg } from '@/domain/storeLedger.mjs';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -117,11 +117,17 @@ export function TripsListPage() {
         }
         const load = getTripListLoad(trip);
         if (!load) return '—';
-        const dispatchedKg = trip.storeDispatch?.dispatchedWeightKg;
+        const actualBags = trip.dispatch_load?.bagCount;
+        const hasActualBags = !trip.storeDispatch && actualBags != null && Number(actualBags) > 0;
+        const dispatchedKg =
+          trip.storeDispatch?.dispatchedWeightKg ??
+          (hasActualBags ? sumBy(trip.goods || [], (g) => g.weight_kg || calcPurchaseLine(g).weightKg) : null);
         return (
           <div title={`${load.exactQuantity} × ${load.unitName}`}>
-            <div className="font-medium">{load.text}</div>
-            {dispatchedKg != null && Number.isFinite(Number(dispatchedKg)) && (
+            <div className="font-medium">
+              {hasActualBags ? `${Number(actualBags).toLocaleString('en-PK')} Bags (actual)` : load.text}
+            </div>
+            {dispatchedKg != null && Number.isFinite(Number(dispatchedKg)) && Number(dispatchedKg) > 0 && (
               <div className="text-[11px] text-[var(--erp-muted)]">
                 {formatKg(dispatchedKg)} dispatched
               </div>
