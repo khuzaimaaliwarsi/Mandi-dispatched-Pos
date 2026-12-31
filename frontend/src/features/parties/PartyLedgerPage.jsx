@@ -23,8 +23,9 @@ import { formatKg } from '@/domain/storeLedger.mjs';
 import { ErpIcon } from '@/components/shared/ErpIcon';
 import { usePrintableReport } from '@/hooks/usePrintableReport';
 
-export function PartyLedgerPage() {
-  const { partyId } = useParams();
+export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {}) {
+  const { partyId: routePartyId } = useParams();
+  const partyId = propPartyId || routePartyId;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const adjustAdvances = useMutation({
@@ -32,7 +33,7 @@ export function PartyLedgerPage() {
       partyId, effectiveDate: todayKarachi(), idempotencyKey: crypto.randomUUID()
     }),
     onSuccess: (result) => {
-      for (const key of ['parties','settlements','finance','trips','inventory','reports','dashboard','saafi'])
+      for (const key of ['parties','settlements','finance','trips','inventory','reports','dashboard','saafi','stores'])
         queryClient.invalidateQueries({ queryKey: [key] });
       window.alert(result.applications?.length ? 'Advance adjusted successfully.' : 'No matching advance and open bill to adjust.');
     },
@@ -361,33 +362,34 @@ export function PartyLedgerPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title={party.name}
-        description={`Account statement · ${roleLabel}`}
-        actions={
+      {(() => {
+        const actionButtons = (
           <>
-            <Button onClick={handleExportXlsx} className="no-print">
+            <Button size={embedded ? 'sm' : 'default'} onClick={handleExportXlsx} className="no-print">
               <ErpIcon name="file-spreadsheet" className="text-[13px]" />
-              <span>Excel (.xlsx)</span>
+              <span>{embedded ? 'Account Excel' : 'Excel (.xlsx)'}</span>
             </Button>
-            <Button onClick={handlePrint} className="no-print">
+            <Button size={embedded ? 'sm' : 'default'} onClick={handlePrint} className="no-print">
               <ErpIcon name="print" className="text-[13px]" />
-              <span>Print / PDF</span>
+              <span>{embedded ? 'Account PDF' : 'Print / PDF'}</span>
             </Button>
-            <Button
-              onClick={() => navigate(roleMeta ? `/ledgers/type/${roleMeta.slug}` : '/ledgers')}
-            >
-              Back to directory
-            </Button>
-            <Button onClick={() => setProfileOpen(true)}>Profile / banks</Button>
-            <Button onClick={() => setOpeningOpen(true)}>Opening balance</Button>
-            <Button onClick={() => setSettlementConfig({ direction: 'PAY', scope: { type: 'PARTY', partyId: party.id }, title: 'Pay / Advance — ' + party.name })}>Pay / Advance</Button>
-            <Button onClick={() => setSettlementConfig({ direction: 'RECEIPT', scope: { type: 'PARTY', partyId: party.id }, title: 'Receive / Advance — ' + party.name })}>Receive / Advance</Button>
-            <Button disabled={adjustAdvances.isPending} onClick={() => {
+            {!embedded && (
+              <Button
+                onClick={() => navigate(roleMeta ? `/ledgers/type/${roleMeta.slug}` : '/ledgers')}
+              >
+                Back to directory
+              </Button>
+            )}
+            <Button size={embedded ? 'sm' : 'default'} onClick={() => setProfileOpen(true)}>Profile / banks</Button>
+            <Button size={embedded ? 'sm' : 'default'} onClick={() => setOpeningOpen(true)}>Opening balance</Button>
+            <Button size={embedded ? 'sm' : 'default'} onClick={() => setSettlementConfig({ direction: 'PAY', scope: { type: 'PARTY', partyId: party.id }, title: 'Pay / Advance — ' + party.name })}>Pay / Advance</Button>
+            <Button size={embedded ? 'sm' : 'default'} onClick={() => setSettlementConfig({ direction: 'RECEIPT', scope: { type: 'PARTY', partyId: party.id }, title: 'Receive / Advance — ' + party.name })}>Receive / Advance</Button>
+            <Button size={embedded ? 'sm' : 'default'} disabled={adjustAdvances.isPending} onClick={() => {
               if (window.confirm('Adjust available advances against open bills for this party as of today?')) adjustAdvances.mutate();
             }}>Adjust Advance</Button>
             {hasPayable && (
               <Button
+                size={embedded ? 'sm' : 'default'}
                 variant="primary"
                 onClick={() =>
                   setSettlementConfig({
@@ -403,6 +405,7 @@ export function PartyLedgerPage() {
             )}
             {hasReceivable && (
               <Button
+                size={embedded ? 'sm' : 'default'}
                 variant="primary"
                 onClick={() =>
                   setSettlementConfig({
@@ -417,8 +420,17 @@ export function PartyLedgerPage() {
               </Button>
             )}
           </>
-        }
-      />
+        );
+        return embedded ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2 no-print">{actionButtons}</div>
+        ) : (
+          <PageHeader
+            title={party.name}
+            description={`Account statement · ${roleLabel}`}
+            actions={actionButtons}
+          />
+        );
+      })()}
 
       {(Number(balancesAsOfTo.advancePaid || 0) > 0 || Number(balancesAsOfTo.advanceReceived || 0) > 0) && (
         <SectionPanel title="Unadjusted advances">

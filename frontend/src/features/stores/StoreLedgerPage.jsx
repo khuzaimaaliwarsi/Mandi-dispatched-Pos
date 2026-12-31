@@ -1,27 +1,32 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Eye } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { erpService } from '@/services';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionPanel } from '@/components/shared/SectionPanel';
 import { FilterBar } from '@/components/shared/FilterBar';
 import { DateRangeFilter } from '@/components/shared/DateRangeFilter';
 import { DataTable } from '@/components/shared/DataTable';
+import { MoneyCell } from '@/components/shared/MoneyCell';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { EntityDetailsDialog } from '@/components/shared/EntityDetailsDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { todayKarachi } from '@/domain/dates';
+import { formatPkr } from '@/lib/formatters';
 import { buildStoreStatement, formatKg, kgUnits, kgString } from '@/domain/storeLedger.mjs';
 import { ConfirmStoreBags } from './ConfirmStoreBags';
+import { AddStoreDialog } from './AddStoreDialog';
+import { PartyLedgerPage } from '@/features/parties/PartyLedgerPage';
 import { usePrintableReport } from '@/hooks/usePrintableReport';
 
 export function StoreLedgerDirectory() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [viewStore, setViewStore] = useState(null);
+  const [addOpen, setAddOpen] = useState(false);
   const { data: stores = [], isPending, isError, error, refetch } = useQuery({
     queryKey: ['stores', 'directory'], queryFn: () => erpService.stores.list()
   });
@@ -44,22 +49,42 @@ export function StoreLedgerDirectory() {
     { accessorKey: 'truck_out_kg', header: 'Truck Out', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.truck_out_kg) },
     { accessorKey: 'held_weight_kg', header: 'Remaining Stock', meta: { numeric: true }, cell: ({ row }) => formatKg(row.original.held_weight_kg) },
     {
+      accessorKey: 'balance_amount',
+      header: 'Amount Balance',
+      meta: { numeric: true },
+      cell: ({ row }) => {
+        const val = Number(row.original.balance_amount || 0);
+        if (!row.original.party_id && val === 0) return <span className="text-[var(--erp-muted)]">0.00</span>;
+        return <MoneyCell value={row.original.balance_amount || '0.00'} />;
+      },
+    },
+    {
       id: 'action',
       header: 'Action',
-      meta: { headerClassName: 'pl-20', cellClassName: 'pl-20' },
+      meta: { headerClassName: 'pl-6', cellClassName: 'pl-6' },
       cell: ({ row }) => (
         <Button
           size="sm"
           variant="primary"
-          onClick={() => navigate('/ledgers/stores/' + row.original.id)}
+          onClick={() => navigate('/ledgers/stores/' + row.original.id + '?tab=account')}
         >
           Ledger
         </Button>
       ),
     }
   ];
+  const totalBalance = filtered.reduce((n, s) => n + Number(s.balance_amount || 0), 0);
   return <div>
-    <PageHeader title="Store Ledger" description="Store stock balances and individual stock statements." />
+    <PageHeader
+      title="Store Ledger"
+      description="Store stock balances, payable accounts, and individual stock statements."
+      actions={
+        <Button variant="primary" onClick={() => setAddOpen(true)}>
+          <Plus className="h-4 w-4" />
+          <span>Add Store</span>
+        </Button>
+      }
+    />
     <SectionPanel bodyClassName="p-0">
       <FilterBar><div className="flex-1"><Label htmlFor="store-ledger-search">Search store</Label>
         <Input id="store-ledger-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Store name or location" />
@@ -67,17 +92,22 @@ export function StoreLedgerDirectory() {
       {isPending ? <LoadingState label="Loading stores..." /> : isError ?
         <div className="p-4" role="alert">{error?.message} <Button onClick={() => refetch()}>Retry</Button></div> :
         <DataTable columns={columns} data={filtered} getRowId={r => r.id}
-          totalsRow={filtered.length ? { name: 'Total', stock_in_kg: formatKg(sumField('stock_in_kg')), truck_out_kg: formatKg(sumField('truck_out_kg')), held_weight_kg: formatKg(kgString(total)) } : null}
+          totalsRow={filtered.length ? { name: 'Total', stock_in_kg: formatKg(sumField('stock_in_kg')), truck_out_kg: formatKg(sumField('truck_out_kg')), held_weight_kg: formatKg(kgString(total)), balance_amount: formatPkr(totalBalance) } : null}
           emptyTitle="No stores found" scrollLabel="Store ledger directory" />}
     </SectionPanel>
     <EntityDetailsDialog entity={viewStore} onClose={() => setViewStore(null)} />
+    <AddStoreDialog open={addOpen} onOpenChange={setAddOpen} />
   </div>;
 }
 
 export function StoreLedgerStatement() {
   const { storeId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [range, setRange] = useState({ from: '', to: todayKarachi() });
+  const [enabling, setEnabling] = useState(false);
+  const [activeTab, setActiveTab] = useState(() => (searchParams.get('tab') === 'account' ? 'account' : 'stock'));
   const valid = !range.from || !range.to || range.from <= range.to;
   const { data: stores = [], isPending: storePending, isError: storeError, error: storeErr } = useQuery({
     queryKey: ['stores', 'directory'], queryFn: () => erpService.stores.list()
@@ -140,16 +170,70 @@ export function StoreLedgerStatement() {
   columns[3].cell = ({ row }) => row.original.id === 'opening' ? '—' : row.original.source_trip_code;
   return <div>
     <PageHeader title={store.name} description={'Store ledger · ' + (store.location || 'Stock statement')}
-      actions={<><Button onClick={handleExportXlsx} disabled={!printSpec}>Excel (.xlsx)</Button>
-        <Button onClick={handlePrint} disabled={!printSpec}>Print / PDF</Button>
+      actions={<>
+        {activeTab === 'stock' && (
+          <>
+            <Button onClick={handleExportXlsx} disabled={!printSpec}>Excel (.xlsx)</Button>
+            <Button onClick={handlePrint} disabled={!printSpec}>Print / PDF</Button>
+          </>
+        )}
         <Button onClick={() => navigate('/ledgers/stores')}>Back to stores</Button></>} />
-    <SectionPanel title="Stock statement" bodyClassName="p-0">
-      <FilterBar><DateRangeFilter from={range.from} to={range.to} onChange={setRange} /></FilterBar>
-      {valid && statement && <>
-        <DataTable columns={columns} data={rows} getRowId={r => r.id} scrollLabel="Store stock statement"
-          totalsRow={{ reference: 'Total', movement_type: 'Closing balance', in_kg: formatKg(statement.received),
-            out_kg: formatKg(statement.dispatched), balance: formatKg(statement.closing) }} />
-      </>}
-    </SectionPanel>
+    <div className="mb-3 flex items-center gap-2 border-b border-[var(--erp-border)] pb-2">
+      <Button
+        size="sm"
+        variant={activeTab === 'stock' ? 'primary' : 'default'}
+        onClick={() => setActiveTab('stock')}
+      >
+        Stock Statement
+      </Button>
+      <Button
+        size="sm"
+        variant={activeTab === 'account' ? 'primary' : 'default'}
+        onClick={() => setActiveTab('account')}
+      >
+        Account &amp; Payments{Number(store.balance_amount || 0) !== 0 ? ` (${formatPkr(store.balance_amount)})` : ''}
+      </Button>
+    </div>
+    {activeTab === 'stock' ? (
+      <SectionPanel title="Stock statement" bodyClassName="p-0">
+        <FilterBar><DateRangeFilter from={range.from} to={range.to} onChange={setRange} /></FilterBar>
+        {valid && statement && <>
+          <DataTable columns={columns} data={rows} getRowId={r => r.id} scrollLabel="Store stock statement"
+            totalsRow={{ reference: 'Total', movement_type: 'Closing balance', in_kg: formatKg(statement.received),
+              out_kg: formatKg(statement.dispatched), balance: formatKg(statement.closing) }} />
+        </>}
+      </SectionPanel>
+    ) : store.party_id ? (
+      <PartyLedgerPage partyId={store.party_id} embedded />
+    ) : (
+      <SectionPanel title="Account & Payments">
+        <div className="space-y-3 text-[13px]">
+          <p className="text-[var(--erp-muted)]">
+            Enable the payable account for <strong>{store.name}</strong> to record rent, advances, payments, and opening balance.
+          </p>
+          <Button
+            variant="primary"
+            disabled={enabling}
+            onClick={async () => {
+              setEnabling(true);
+              try {
+                await erpService.stores.create({
+                  name: store.name,
+                  location: store.location || '',
+                  ownerName: store.owner_name || '',
+                  phone: store.phone || '',
+                });
+                await queryClient.invalidateQueries({ queryKey: ['stores'] });
+                await queryClient.invalidateQueries({ queryKey: ['parties'] });
+              } finally {
+                setEnabling(false);
+              }
+            }}
+          >
+            {enabling ? 'Enabling...' : 'Enable Account'}
+          </Button>
+        </div>
+      </SectionPanel>
+    )}
   </div>;
 }

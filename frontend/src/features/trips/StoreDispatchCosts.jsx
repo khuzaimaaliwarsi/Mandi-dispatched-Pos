@@ -8,13 +8,14 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 
 const roles = [
+  ['Store', 'Store Rent / Storage'],
   ['Labour', 'Labour'], ['Selector', 'Selector'], ['Transporter', 'Truck Rent / Transporter'],
   ['Direct Vendor', 'Direct Vendor'], ['Other', 'Other Direct Cost'], ['Allahu Akbar', 'Allahu Akbar'],
 ];
 const newExpense = () => ({ key: crypto.randomUUID(), role: 'Labour', partyId: '', amount: '', payMode: 'unpaid', paidAmount: '', accountId: '', details: '' });
 const newBardana = () => ({ key: crypto.randomUUID(), itemId: '', quantity: '', usedQty: '0', returnQty: '0' });
 
-export function StoreDispatchCosts({ date, expenses, setExpenses, bardana, setBardana, disabled }) {
+export function StoreDispatchCosts({ date, expenses, setExpenses, bardana, setBardana, disabled, defaultStorePartyId = '' }) {
   const accounts = useQuery({ queryKey: ['finance', 'liquidity'], queryFn: () => erpService.finance.listLiquidityAccounts(), enabled: expenses.length > 0 });
   const stock = useQuery({ queryKey: ['inventory', 'itemsWithStock', date], queryFn: () => erpService.inventory.listItemsWithStock(date), enabled: bardana.length > 0 });
   const update = (setter, key, patch) => setter(rows => rows.map(row => row.key === key ? { ...row, ...patch } : row));
@@ -25,9 +26,9 @@ export function StoreDispatchCosts({ date, expenses, setExpenses, bardana, setBa
       {expenses.map((e, i) => <div key={e.key} className="space-y-2 rounded-md border border-[var(--erp-border)] p-3">
         <div className="flex justify-between"><span>Expense #{i + 1}</span><Button type="button" onClick={() => setExpenses(rows => rows.filter(r => r.key !== e.key))}>Remove</Button></div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div><Label>Expense Type</Label><Select value={e.role} onChange={ev => update(setExpenses, e.key, { role: ev.target.value, partyId: '' })}>
+          <div><Label>Expense Type</Label><Select value={e.role} onChange={ev => update(setExpenses, e.key, { role: ev.target.value, partyId: ev.target.value === 'Store' && defaultStorePartyId ? defaultStorePartyId : '' })}>
             {roles.map(([role, label]) => <option key={role} value={role}>{label}</option>)}</Select></div>
-          <div><Label>Party</Label><PartySelectWithCreate role={e.role === 'Allahu Akbar' ? 'Other' : e.role} value={e.partyId} onChange={partyId => update(setExpenses, e.key, { partyId })} placeholder="Select party..." /></div>
+          <div><Label>Party</Label><PartySelectWithCreate role={(e.role === 'Allahu Akbar' || e.role === 'Store') ? 'Other' : e.role} value={e.partyId} onChange={partyId => update(setExpenses, e.key, { partyId })} placeholder="Select party..." /></div>
           <div><Label>Amount (PKR)</Label><Input type="number" min="0.01" step="0.01" value={e.amount} onChange={ev => update(setExpenses, e.key, { amount: ev.target.value })} /></div>
           <div><Label>Payment Status</Label><Select value={e.payMode} onChange={ev => update(setExpenses, e.key, { payMode: ev.target.value })}>
             <option value="unpaid">Unpaid</option><option value="partial">Partial</option><option value="full">Paid in Full</option></Select></div>

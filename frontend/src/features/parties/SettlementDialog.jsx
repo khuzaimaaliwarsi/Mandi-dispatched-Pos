@@ -82,6 +82,7 @@ function SettlementDialogInner({ direction, scope, title, subtitle, onClose }) {
       queryClient.invalidateQueries({ queryKey: ['finance'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
+      queryClient.invalidateQueries({ queryKey: ['stores'] });
       onClose();
     },
     onError: (err) => {

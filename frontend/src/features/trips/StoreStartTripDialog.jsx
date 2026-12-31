@@ -25,6 +25,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
   const [truck, setTruck] = useState('');
   const [destination, setDestination] = useState(trip.to || '');
   const [bags, setBags] = useState('');
+  const [rentPerBag, setRentPerBag] = useState('');
   const [driver, setDriver] = useState('');
   const [phone, setPhone] = useState('');
   const [rdId, setRdId] = useState(trip.rd?.id || trip.rd_party_id || '');
@@ -48,6 +49,46 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
     if (!/^\d+$/.test(bags) || !Number.isSafeInteger(count) || count < 1 || !remaining || count > remaining) return null;
     return count === remaining ? available : available.mul(count).div(remaining).toDecimalPlaces(6);
   }, [bags, currentLot?.available_bags, currentLot?.available_weight_kg]);
+  const totalStoreRent = useMemo(() => {
+    const count = Number(bags);
+    if (!/^\d+$/.test(bags) || !Number.isSafeInteger(count) || count < 1) return null;
+    if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(rentPerBag) || Number(rentPerBag) <= 0) return null;
+    return new Decimal(count).mul(rentPerBag).toDecimalPlaces(2);
+  }, [bags, rentPerBag]);
+  const syncStoreRent = (nextBags, nextRate, lotPartyId) => {
+    const count = Number(nextBags);
+    const validBags = /^\d+$/.test(nextBags) && Number.isSafeInteger(count) && count >= 1;
+    const validRate = /^\d{1,10}(?:\.\d{1,2})?$/.test(nextRate) && Number(nextRate) > 0;
+    setExpenses((rows) => {
+      const existing = rows.find((r) => r.key === 'auto-store-rent');
+      if (!validBags || !validRate) {
+        return existing ? rows.filter((r) => r.key !== 'auto-store-rent') : rows;
+      }
+      const amount = new Decimal(count).mul(nextRate).toDecimalPlaces(2).toFixed(2);
+      const details = `${count} bags × Rs. ${nextRate}/bag`;
+      const partyId = existing?.partyId || lotPartyId || '';
+      if (existing) {
+        return rows.map((r) =>
+          r.key === 'auto-store-rent'
+            ? { ...r, role: 'Store', partyId, amount, details }
+            : r
+        );
+      }
+      return [
+        ...rows,
+        {
+          key: 'auto-store-rent',
+          role: 'Store',
+          partyId,
+          amount,
+          payMode: 'unpaid',
+          paidAmount: '',
+          accountId: '',
+          details,
+        },
+      ];
+    });
+  };
   const hasStock = lots.some(l => Number(l.available_weight_kg) > 0);
 
   const countMutation = useMutation({
@@ -136,7 +177,7 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
           <>
             <div>
               <Label htmlFor="store-trip-lot">Commodity / Lot *</Label>
-              <Select id="store-trip-lot" value={currentLot?.receipt_id || ''} onChange={(e) => { setReceiptId(e.target.value); setBags(''); setAllocations([]); }}>
+              <Select id="store-trip-lot" value={currentLot?.receipt_id || ''} onChange={(e) => { setReceiptId(e.target.value); setBags(''); setRentPerBag(''); setAllocations([]); setExpenses(rows => rows.filter(r => r.key !== 'auto-store-rent')); }}>
                 {lots.filter(l => Number(l.available_weight_kg) > 0).map(l => (
                   <option key={l.receipt_id} value={l.receipt_id}>{l.commodity} · Lot {l.lot_number || '—'} · Available {l.available_bags == null ? 'Uncounted' : l.available_bags + ' bags'} · {formatKg(l.available_weight_kg)}</option>
                 ))}
@@ -161,11 +202,17 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><Label htmlFor="store-trip-bags">Bags to load on truck *</Label>
-                <Input id="store-trip-bags" type="number" min="1" step="1" value={bags} onChange={e => setBags(e.target.value)} /></div>
+                <Input id="store-trip-bags" type="number" min="1" step="1" value={bags} onChange={e => { setBags(e.target.value); syncStoreRent(e.target.value, rentPerBag, currentLot?.store_party_id); }} /></div>
               <div className="rounded-md border border-[var(--erp-border)] p-2.5 text-sm">
                 <div>Calculated dispatch weight: <strong>{kg ? formatKg(kg) : '—'}</strong></div>
                 <div>Remaining bags: <strong>{currentLot?.available_bags == null ? 'Unconfirmed' : Math.max(0, Number(currentLot.available_bags) - (Number(bags) || 0))}</strong></div>
                 <div>Remaining: <strong>{formatKg(kg && kg.lte(available) ? available.minus(kg) : available)}</strong></div>
+              </div>
+              <div><Label htmlFor="store-rent-per-bag">Store Rent / Bag (PKR)</Label>
+                <Input id="store-rent-per-bag" type="number" min="0" step="0.01" placeholder="e.g. 40" value={rentPerBag} onChange={e => { setRentPerBag(e.target.value); syncStoreRent(bags, e.target.value, currentLot?.store_party_id); }} /></div>
+              <div className="rounded-md border border-[var(--erp-border)] bg-[var(--erp-surface)] p-2.5 text-sm flex flex-col justify-center">
+                <span className="text-xs text-[var(--erp-muted)]">Total Store Rent ({bags && rentPerBag ? `${bags} × ${rentPerBag}` : 'auto'})</span>
+                <strong className="text-base">{totalStoreRent ? `PKR ${Number(totalStoreRent.toFixed(2)).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}</strong>
               </div>
               <p className="text-xs text-[var(--erp-muted)] sm:col-span-2">Weight is allocated proportionally from remaining lot KG and bags. Actual weighed truck weight may differ.</p>
               <div><Label htmlFor="store-trip-driver">Driver Name</Label><Input id="store-trip-driver" value={driver} maxLength={80} onChange={e => setDriver(e.target.value)} /></div>
@@ -179,7 +226,8 @@ export function StoreStartTripDialog({ trip, onOpenChange }) {
               onChange={rows => { setAllocations(rows); setRdId(rows[0]?.rdPartyId || ''); }} />
             {allocations.length > 0 && kg && <p className="text-xs text-[var(--erp-muted)]">Truck weight: {formatKg(kg)}. Allocation uses the full calculated precision.</p>}
             <StoreDispatchCosts date={date} expenses={expenses} setExpenses={setExpenses}
-              bardana={bardana} setBardana={setBardana} disabled={mutation.isPending} />
+              bardana={bardana} setBardana={setBardana} disabled={mutation.isPending}
+              defaultStorePartyId={currentLot?.store_party_id || ''} />
           </>
         )}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

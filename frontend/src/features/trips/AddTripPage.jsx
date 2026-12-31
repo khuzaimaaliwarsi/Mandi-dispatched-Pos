@@ -24,6 +24,7 @@ import { Select } from '@/components/ui/select';
 import { TripLoadFields, validTripLoad } from './TripLoadFields';
 import { RdAllocationFields } from './RdAllocationFields';
 import { TripEditUnlockDialog } from './TripEditUnlockDialog';
+import { AddStoreDialog } from '@/features/stores/AddStoreDialog';
 import { formatPkr } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +38,7 @@ const STEPS = [
 ];
 
 const EXPENSE_ROLE_OPTIONS = [
+  { role: 'Other', expenseType: 'Store Rent', label: 'Store Rent / Storage' },
   { role: 'Labour', label: 'Labour' },
   { role: 'Selector', label: 'Selector' },
   { role: 'Transporter', label: 'Transporter / Truck Rent' },
@@ -255,6 +257,12 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   const [stepIndex, setStepIndex] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [addStoreOpen, setAddStoreOpen] = useState(false);
+
+  const { data: storesList = [] } = useQuery({
+    queryKey: ['stores', 'directory'],
+    queryFn: () => erpService.stores.list(),
+  });
 
   const { data: nextId } = useQuery({
     queryKey: ['trips', 'nextId'],
@@ -1331,36 +1339,91 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
             </div>
 
             {draft.position === 'At Store' ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd]">
+              <div className="space-y-3 p-4 rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd]">
                 <div>
-                  <Label>Store Name *</Label>
-                  <Input
-                    value={draft.storeName}
-                    onChange={(e) => setDraft((p) => ({ ...p, storeName: e.target.value }))}
-                    placeholder="Cold store / godown name"
-                  />
+                  <Label>Select Saved Store</Label>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={
+                        storesList.find(
+                          (s) =>
+                            s.name.toLowerCase().trim() === (draft.storeName || '').toLowerCase().trim() &&
+                            (s.location || '').toLowerCase().trim() === (draft.storeLocation || '').toLowerCase().trim()
+                        )?.id ||
+                        storesList.find(
+                          (s) => s.name.toLowerCase().trim() === (draft.storeName || '').toLowerCase().trim()
+                        )?.id ||
+                        ''
+                      }
+                      onChange={(e) => {
+                        const selected = storesList.find((s) => s.id === e.target.value);
+                        if (!selected) return;
+                        setDraft((p) => ({
+                          ...p,
+                          storeName: selected.name || '',
+                          storeLocation: selected.location || '',
+                          storeOwner: selected.owner_name || '',
+                          storePhone: selected.phone || '',
+                        }));
+                      }}
+                    >
+                      <option value="">Select store or type below...</option>
+                      {storesList.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{s.location ? ` (${s.location})` : ''}{s.owner_name ? ` — ${s.owner_name}` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button type="button" size="sm" onClick={() => setAddStoreOpen(true)}>
+                      + Add
+                    </Button>
+                  </div>
                 </div>
-                <div>
-                  <Label>Store Owner</Label>
-                  <Input
-                    value={draft.storeOwner}
-                    onChange={(e) => setDraft((p) => ({ ...p, storeOwner: e.target.value }))}
-                  />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <Label>Store Name *</Label>
+                    <Input
+                      value={draft.storeName}
+                      onChange={(e) => setDraft((p) => ({ ...p, storeName: e.target.value }))}
+                      placeholder="Cold store / godown name"
+                    />
+                  </div>
+                  <div>
+                    <Label>Store Owner</Label>
+                    <Input
+                      value={draft.storeOwner}
+                      onChange={(e) => setDraft((p) => ({ ...p, storeOwner: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <Label>Store Location</Label>
+                    <Input
+                      value={draft.storeLocation}
+                      onChange={(e) => setDraft((p) => ({ ...p, storeLocation: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <Label>Store Contact</Label>
+                    <PhoneInput
+                      value={draft.storePhone}
+                      onValueChange={(storePhone) => setDraft((p) => ({ ...p, storePhone }))}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <Label>Store Location</Label>
-                  <Input
-                    value={draft.storeLocation}
-                    onChange={(e) => setDraft((p) => ({ ...p, storeLocation: e.target.value }))}
-                  />
-                </div>
-                <div>
-                  <Label>Store Contact</Label>
-                  <PhoneInput
-                    value={draft.storePhone}
-                    onValueChange={(storePhone) => setDraft((p) => ({ ...p, storePhone }))}
-                  />
-                </div>
+                <AddStoreDialog
+                  open={addStoreOpen}
+                  onOpenChange={setAddStoreOpen}
+                  onCreated={(store) => {
+                    if (!store) return;
+                    setDraft((p) => ({
+                      ...p,
+                      storeName: store.name || '',
+                      storeLocation: store.location || '',
+                      storeOwner: store.owner_name || '',
+                      storePhone: store.phone || '',
+                    }));
+                  }}
+                />
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd]">
@@ -1561,7 +1624,23 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                           value={EXPENSE_ROLE_OPTIONS.some((opt) => (opt.expenseType || opt.label) === ex.type) ? ex.type : (EXPENSE_ROLE_OPTIONS.find((opt) => opt.role === ex.role && opt.expenseType !== 'AllahoAkbar')?.label || ex.type)}
                           onChange={(e) => {
                             const opt = EXPENSE_ROLE_OPTIONS.find((r) => (r.expenseType || r.label) === e.target.value);
-                            if (opt) updateExpenseLine(idx, { role: opt.role, type: opt.expenseType || opt.label, partyId: '' });
+                            if (!opt) return;
+                            const matchedStore =
+                              opt.expenseType === 'Store Rent' && draft.position === 'At Store'
+                                ? storesList.find(
+                                    (s) =>
+                                      s.name.toLowerCase().trim() === (draft.storeName || '').toLowerCase().trim() &&
+                                      (s.location || '').toLowerCase().trim() === (draft.storeLocation || '').toLowerCase().trim()
+                                  ) ||
+                                  storesList.find(
+                                    (s) => s.name.toLowerCase().trim() === (draft.storeName || '').toLowerCase().trim()
+                                  )
+                                : null;
+                            updateExpenseLine(idx, {
+                              role: opt.role,
+                              type: opt.expenseType || opt.label,
+                              partyId: matchedStore?.party_id || '',
+                            });
                           }}
                         >
                           {EXPENSE_ROLE_OPTIONS.map((opt) => (

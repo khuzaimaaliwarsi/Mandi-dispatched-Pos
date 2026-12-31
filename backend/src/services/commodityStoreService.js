@@ -1,5 +1,8 @@
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { recordAuditEvent } from './documentService.js';
+import { addPartyOpeningBalance } from './partyService.js';
+import { D, toFixed2 } from '../utils/money.js';
+import { todayKarachi } from '../utils/dates.js';
 
 export const EFFECTIVE_RECEIPT_WEIGHT_SQL = `COALESCE(
     (SELECT (ch->>'newWeightKg')::numeric
@@ -76,8 +79,57 @@ export async function listCommodityStores(db) {
                   WHERE dl.receipt_id = r.id), 0)), 0)::text
              FROM public.commodity_store_receipts r
              JOIN public.trips t ON t.document_id = r.source_trip_id
-             WHERE r.store_id = s.id AND t.status = 'At Store') AS held_weight_kg
+             WHERE r.store_id = s.id AND t.status = 'At Store') AS held_weight_kg,
+            p.id AS party_id,
+            COALESCE(NULLIF(btrim(p.business), ''), (
+                SELECT NULLIF(btrim(h.owner_name), '')
+                FROM public.trip_store_holdings h
+                WHERE h.store_id = s.id AND NULLIF(btrim(h.owner_name), '') IS NOT NULL
+                ORDER BY h.id DESC LIMIT 1
+            ), '') AS owner_name,
+            COALESCE(NULLIF(btrim(p.phone), ''), (
+                SELECT NULLIF(btrim(h.phone), '')
+                FROM public.trip_store_holdings h
+                WHERE h.store_id = s.id AND NULLIF(btrim(h.phone), '') IS NOT NULL
+                ORDER BY h.id DESC LIMIT 1
+            ), '') AS phone,
+            COALESCE(fin.payable_amount, 0)::numeric(18,2)::text AS payable_amount,
+            COALESCE(fin.paid_amount, 0)::numeric(18,2)::text AS paid_amount,
+            COALESCE(fin.balance_amount, 0)::numeric(18,2)::text AS balance_amount
         FROM public.commodity_stores s
+        LEFT JOIN LATERAL (
+            SELECT pr.id, pr.business, pr.phone
+            FROM public.parties pr
+            WHERE pr.ledger_role = 'Other'
+              AND lower(btrim(pr.name)) = lower(btrim(s.name))
+            ORDER BY pr.created_at DESC
+            LIMIT 1
+        ) p ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(SUM(CASE WHEN o.direction = 'AP' THEN o.original_amount ELSE 0 END), 0) AS payable_amount,
+                COALESCE(SUM(COALESCE(va.paid, 0)), 0) AS paid_amount,
+                COALESCE(SUM(
+                    CASE WHEN o.direction = 'AP'
+                        THEN o.original_amount - COALESCE(va.paid, 0) - COALESCE(cr.credited, 0)
+                        ELSE -(o.original_amount - COALESCE(va.paid, 0) - COALESCE(cr.credited, 0))
+                    END
+                ), 0) AS balance_amount
+            FROM public.obligations o
+            LEFT JOIN (
+                SELECT obligation_id,
+                    SUM(CASE WHEN allocation_kind = 'SETTLEMENT' THEN amount WHEN allocation_kind = 'REVERSAL' THEN -amount ELSE 0 END) AS paid
+                FROM public.voucher_allocations
+                GROUP BY obligation_id
+            ) va ON va.obligation_id = o.id
+            LEFT JOIN (
+                SELECT obligation_id,
+                    SUM(CASE WHEN reversal_of_credit_id IS NULL THEN amount ELSE -amount END) AS credited
+                FROM public.obligation_credits
+                GROUP BY obligation_id
+            ) cr ON cr.obligation_id = o.id
+            WHERE o.party_id = p.id
+        ) fin ON p.id IS NOT NULL
         ORDER BY GREATEST(
             s.created_at,
             COALESCE((SELECT MAX(r.created_at) FROM public.commodity_store_receipts r WHERE r.store_id = s.id), s.created_at),
@@ -204,6 +256,9 @@ export async function listStoreReceivedLots(db, storeId) {
 export async function listTripStoreAvailableLots(db, sourceTripId) {
     const { rows } = await db.query(`
         SELECT r.id AS receipt_id, r.store_id, s.name AS store_name, s.location AS store_location,
+            (SELECT pr.id FROM public.parties pr
+             WHERE pr.ledger_role = 'Other' AND lower(btrim(pr.name)) = lower(btrim(s.name))
+             ORDER BY pr.created_at DESC LIMIT 1) AS store_party_id,
             l.commodity, COALESCE(l.lot_number, '') AS lot_number,
             l.unit_id, l.unit_label_snapshot, l.kg_per_unit::text AS kg_per_unit,
             r.received_date::text AS received_date,
@@ -227,4 +282,75 @@ export async function listTripStoreAvailableLots(db, sourceTripId) {
         ORDER BY r.received_date, l.line_number, r.id
     `, [sourceTripId]);
     return rows;
+}
+
+export async function createStoreWithParty(
+    client,
+    { name, location = '', ownerName = '', phone = '', openingBalance = '', openingDate = '', actorUserId, requestId }
+) {
+    const store = await ensureCommodityStore(client, { name, location, actorUserId, requestId });
+    const cleanOwner = String(ownerName ?? '').trim();
+    const cleanPhone = String(phone ?? '').trim();
+    const cleanLocation = String(location ?? '').trim();
+
+    // Ensure linked Party account (ledger_role = 'Other') so Store PKR payables/payments/openings
+    // stay 100% double-entry reconciled with zero DB migrations.
+    let partyRes = await client.query(
+        `SELECT id, name, business, phone, address, ledger_role
+         FROM public.parties
+         WHERE ledger_role = 'Other' AND lower(btrim(name)) = lower(btrim($1))
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [store.name]
+    );
+    let party = partyRes.rows[0];
+    if (!party) {
+        const ins = await client.query(
+            `INSERT INTO public.parties (name, business, phone, address, ledger_role)
+             VALUES ($1, $2, $3, $4, 'Other')
+             RETURNING id, name, business, phone, address, ledger_role`,
+            [store.name, cleanOwner, cleanPhone, cleanLocation]
+        );
+        party = ins.rows[0];
+        await recordAuditEvent(client, {
+            actorUserId,
+            action: 'CREATE_STORE_PARTY',
+            targetEntity: 'parties',
+            targetId: party.id,
+            requestId,
+            safeChangeSummary: { storeId: store.id, name: store.name, ledgerRole: 'Other' }
+        });
+    } else if (cleanOwner || cleanPhone || cleanLocation) {
+        const upd = await client.query(
+            `UPDATE public.parties
+             SET business = COALESCE(NULLIF($2, ''), business),
+                 phone = COALESCE(NULLIF($3, ''), phone),
+                 address = COALESCE(NULLIF($4, ''), address)
+             WHERE id = $1
+             RETURNING id, name, business, phone, address, ledger_role`,
+            [party.id, cleanOwner, cleanPhone, cleanLocation]
+        );
+        party = upd.rows[0];
+    }
+
+    const opAmt = D(openingBalance || 0);
+    if (opAmt.gt(0)) {
+        await addPartyOpeningBalance(client, {
+            partyId: party.id,
+            effectiveDate: openingDate || todayKarachi(),
+            side: 'CREDIT',
+            amount: toFixed2(opAmt),
+            reference: `Store opening payable (${store.name})`,
+            actorUserId,
+            requestId
+        });
+    }
+
+    return {
+        ...store,
+        party_id: party.id,
+        owner_name: party.business || cleanOwner,
+        phone: party.phone || cleanPhone,
+        location: store.location || party.address || cleanLocation,
+    };
 }

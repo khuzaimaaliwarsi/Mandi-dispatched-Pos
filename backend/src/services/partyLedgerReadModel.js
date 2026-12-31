@@ -107,7 +107,7 @@ export async function loadLedgerRows(db, partyIds) {
         FROM obs o JOIN public.posting_events e ON e.id=o.origin_event_id JOIN public.business_documents d ON d.id=o.source_document_id
         UNION ALL
         SELECT o.party_id,o.id,o.trip_id,o.direction,o.obligation_kind,o.source_document_id,o.source_code,e.id,e.effective_date,e.posting_seq,a.id,d.id,d.display_code,
-            a.allocation_kind,a.amount,CASE WHEN a.allocation_kind='REVERSAL' THEN 'Settlement reversal' ELSE v.kind END || ' · ' || COALESCE(v.narration,''),v.document_id,d.display_code,cb.name
+            a.allocation_kind,a.amount,CASE WHEN a.allocation_kind='REVERSAL' THEN 'Settlement reversal' ELSE v.kind END || CASE WHEN NULLIF(BTRIM(v.narration), '') IS NOT NULL THEN ' · ' || BTRIM(v.narration) ELSE '' END,v.document_id,d.display_code,cb.name
         FROM obs o JOIN public.voucher_allocations a ON a.obligation_id=o.id JOIN public.vouchers v ON v.document_id=a.voucher_id
         JOIN public.posting_events e ON e.document_id=v.document_id AND e.event_kind IN ('VOUCHER_PAYMENT','VOUCHER_RECEIPT','VOUCHER_REVERSAL')
         JOIN public.business_documents d ON d.id=v.document_id JOIN public.cash_bank_accounts cb ON cb.id=v.cash_bank_account_id

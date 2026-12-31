@@ -7,7 +7,16 @@ import { withIdempotency } from '../services/idempotencyService.js';
 import { confirmStoreBags } from '../services/storeBagCountService.js';
 import { createStoreDispatch, listStoreDispatches, listStoreStockLedger } from '../services/storeDispatchService.js';
 import { linkStoreDispatchToTrip } from '../services/storeDispatchTripService.js';
-import { listCommodityStores, listStoreHeldTrips, listStoreReceivedLots } from '../services/commodityStoreService.js';
+import { createStoreWithParty, listCommodityStores, listStoreHeldTrips, listStoreReceivedLots } from '../services/commodityStoreService.js';
+
+const createStoreSchema = z.object({
+    name: z.string().trim().min(1, 'Store name is required').max(120),
+    location: z.string().trim().max(160).optional(),
+    ownerName: z.string().trim().max(120).optional(),
+    phone: z.string().trim().regex(/^(?:[0-9]{0,11})$/, 'Phone must contain at most 11 digits').optional(),
+    openingBalance: z.union([z.string(), z.number()]).optional(),
+    openingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+}).strict();
 
 const dispatchSchema = z.object({
     receiptId: z.string().uuid(),
@@ -29,6 +38,21 @@ export function createStoreRouter({ dbPool = pool } = {}) {
     router.get('/', async (_req, res, next) => {
         try { return res.json({ stores: await listCommodityStores(dbPool) }); }
         catch (err) { return next(err); }
+    });
+    router.post('/', validateBody(createStoreSchema), async (req, res, next) => {
+        try {
+            const store = await withTransaction(
+                (client) => createStoreWithParty(client, {
+                    ...req.validatedBody,
+                    actorUserId: req.user.id,
+                    requestId: req.requestId,
+                }),
+                { dbPool }
+            );
+            return res.status(201).json({ store });
+        } catch (err) {
+            return next(err);
+        }
     });
     router.get('/:id/ledger', async (req, res, next) => {
         if (!uuidPattern.test(req.params.id)) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid store ID' } });

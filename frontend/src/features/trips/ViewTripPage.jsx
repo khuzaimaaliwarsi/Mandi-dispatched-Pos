@@ -574,7 +574,7 @@ export function ViewTripPage() {
                 )}
                 {trip.storeDispatch && (
                   <tr className="border-b border-[var(--erp-border)]">
-                    <td className="px-3 py-2">Source overhead allocated</td>
+                    <td className="px-3 py-2">Source brokerage / overhead allocated</td>
                     <td className="px-3 py-2 text-right">{formatPkr(trip.storeDispatch.allocatedOverheadCost)}</td>
                   </tr>
                 )}
