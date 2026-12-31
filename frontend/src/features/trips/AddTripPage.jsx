@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { erpService } from '@/services';
@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TripLoadFields, validTripLoad } from './TripLoadFields';
 import { RdAllocationFields } from './RdAllocationFields';
+import { TripEditUnlockDialog } from './TripEditUnlockDialog';
 import { formatPkr } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 
@@ -154,6 +155,7 @@ function buildInitialDraft(existingTrip) {
       const bpaid = sumBy(g.bpay || [], (p) => p.amount || 0);
       return {
         ...g,
+        entryRate: g.entryRate != null && g.entryRate !== '' ? toFixed2(g.entryRate) : '',
         localKey: g.id || `eg-${i}`,
         preserveExistingPayments: true,
         payMode: paid.eq(0) ? 'unpaid' : paid.gte(calc.purchaseAmount) ? 'full' : 'partial',
@@ -187,6 +189,8 @@ export function AddTripPage() {
   const { tripId } = useParams();
   const isEdit = Boolean(tripId);
   const navigate = useNavigate();
+  const location = useLocation();
+  const [editAuth, setEditAuth] = useState(() => location.state?.editAuth || null);
 
   const { data: existingTrip, isLoading: loadingExisting, error: loadError } = useQuery({
     queryKey: ['trips', 'detail', tripId],
@@ -215,6 +219,21 @@ export function AddTripPage() {
     return <SectionPanel title="Unable to load trip"><p role="alert">{loadError?.message || 'Trip not found'}</p><Button onClick={() => navigate('/trips')}>Back to trips</Button></SectionPanel>;
   }
 
+  if (isEdit && !editAuth) {
+    return (
+      <div className="p-6">
+        <TripEditUnlockDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) navigate(`/trips/${tripId}`);
+          }}
+          tripCode={existingTrip?.code || existingTrip?.display_code}
+          onUnlocked={(creds) => setEditAuth(creds)}
+        />
+      </div>
+    );
+  }
+
   return (
     <TripWizardForm
       key={tripId || 'new'}
@@ -222,12 +241,13 @@ export function AddTripPage() {
       isEdit={isEdit}
       lockRegistrationDate={isEdit}
       existingTrip={existingTrip}
+      editAuth={editAuth}
       initialDraft={buildInitialDraft(existingTrip)}
     />
   );
 }
 
-function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip }) {
+function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip, editAuth }) {
   const [existingTrip] = useState(loadedTrip);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -290,8 +310,15 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
   });
 
   const saveMutation = useMutation({
-    mutationFn: (payload) =>
-      isEdit ? erpService.trips.update(tripId, payload) : erpService.trips.create(payload),
+    mutationFn: async (payload) => {
+      if (!isEdit) return erpService.trips.create(payload);
+      const { revisionPayload, ...updatePayload } = payload;
+      const updated = await erpService.trips.update(tripId, updatePayload);
+      if (revisionPayload) {
+        await erpService.trips.revise(tripId, revisionPayload);
+      }
+      return updated;
+    },
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['trips'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -317,7 +344,17 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
     let brokerPaid = D(0);
 
     for (const g of draft.goods) {
-      if (isEdit && g.id) continue;
+      if (isEdit && g.id) {
+        if (!editAuth) continue;
+        const orig = (existingTrip?.goods || []).find((x) => x.id === g.id);
+        if (!orig) continue;
+        const origCalc = calcPurchaseLine(orig);
+        const newCalc = calcPurchaseLine(g);
+        totalWeightKg = add(totalWeightKg, sub(newCalc.weightKg, origCalc.weightKg));
+        goodsTotal = add(goodsTotal, sub(newCalc.purchaseAmount, origCalc.purchaseAmount));
+        brokerTotal = add(brokerTotal, sub(newCalc.brokerageAmount, origCalc.brokerageAmount));
+        continue;
+      }
       const qty = Number((hasWeightInput(g) ? g.inputWeightKg : g.entryQty) || 0);
       const rate = Number(g.entryRate || 0);
       if (qty > 0 && rate >= 0) {
@@ -339,7 +376,13 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
     let expensesTotal = D(0);
     let expensesPaid = D(0);
     for (const ex of draft.expenses) {
-      if (isEdit && ex.id) continue;
+      if (isEdit && ex.id) {
+        if (!editAuth) continue;
+        const orig = (existingTrip?.expenses || []).find((x) => x.id === ex.id);
+        if (!orig) continue;
+        expensesTotal = add(expensesTotal, sub(round2(ex.amount || 0), round2(orig.amount || 0)));
+        continue;
+      }
       const amt = round2(ex.amount || 0);
       expensesTotal = add(expensesTotal, amt);
       expensesPaid = add(expensesPaid, ex.payMode === 'full' ? amt : ex.paidAmount || 0);
@@ -378,8 +421,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       add(add(add(goodsTotal, brokerTotal), expensesTotal), bardanaConsumedCost)
     );
     const externalPaid = round2(add(add(goodsPaid, brokerPaid), expensesPaid));
-    const rawPayable = sub(add(add(goodsTotal, brokerTotal), expensesTotal), externalPaid);
-    const externalPayable = rawPayable.lt(0) ? D(0) : round2(rawPayable);
+    const deltaPayable = sub(add(add(goodsTotal, brokerTotal), expensesTotal), externalPaid);
+    const totalExternalPayable = add(deltaPayable, posted?.tripPayable || 0);
+    const externalPayable = totalExternalPayable.lt(0) ? D(0) : round2(totalExternalPayable);
 
     return {
       totalWeightKg: add(totalWeightKg, isEdit ? sumBy(existingTrip.goods || [], (g) => g.weight_kg || calcPurchaseLine(g).weightKg) : 0).toFixed(2),
@@ -389,13 +433,13 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       bardanaConsumedCost: toFixed2(add(bardanaConsumedCost, posted?.internalBardanaCost || 0)),
       totalCost: toFixed2(add(totalCost, posted?.tripCost || 0)),
       externalPaid: toFixed2(add(externalPaid, posted?.externalPaid || 0)),
-      externalPayable: toFixed2(add(externalPayable, posted?.tripPayable || 0)),
+      externalPayable: toFixed2(externalPayable),
     };
-  }, [draft, stockItems, warehouseLotsMap, isEdit, existingTrip, additionDate]);
+  }, [draft, stockItems, warehouseLotsMap, isEdit, existingTrip, additionDate, editAuth]);
 
   const updateGoodLine = (idx, patch) => {
     setDraft((prev) => {
-      if (isEdit && prev.goods[idx]?.id) return prev;
+      if (isEdit && prev.goods[idx]?.id && !editAuth) return prev;
       const goods = [...prev.goods];
       goods[idx] = { ...goods[idx], ...patch };
       return { ...prev, goods };
@@ -417,7 +461,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
   const updateExpenseLine = (idx, patch) => {
     setDraft((prev) => {
-      if (isEdit && prev.expenses[idx]?.id) return prev;
+      if (isEdit && prev.expenses[idx]?.id && !editAuth) return prev;
       const expenses = [...prev.expenses];
       expenses[idx] = { ...expenses[idx], ...patch };
       return { ...prev, expenses };
@@ -481,7 +525,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
         }
         const calc = calcPurchaseLine(g);
         const paid = g.payMode === 'full' ? D(calc.purchaseAmount) : round2(g.paidAmount || 0);
-        if (paid.lt(0) || paid.gt(calc.purchaseAmount)) {
+        if (paid.lt(0) || (!(isEdit && g.id) && paid.gt(calc.purchaseAmount))) {
           setErrorMsg(`Line #${i + 1}: Paid amount cannot exceed purchase amount.`);
           return false;
         }
@@ -680,6 +724,63 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       const prepared = buildTripCreatePayload(payload, units, liquidityAccounts, createRequestKey);
       if (isEdit) {
         const { goods, expenses, bardanaItems } = prepared;
+        const goodsEdits = [];
+        const brokerageEdits = [];
+        const expenseEdits = [];
+
+        if (editAuth?.username && editAuth?.password) {
+          for (const g of draft.goods) {
+            if (!g.id) continue;
+            const orig = (existingTrip.goods || []).find((og) => og.id === g.id);
+            if (!orig) continue;
+            const rateChanged = String(g.entryRate ?? '') !== '' && !D(g.entryRate).eq(D(orig.entryRate ?? orig.entry_rate ?? 0));
+            const qtyChanged = g.inputWeightKg != null && g.inputWeightKg !== ''
+              ? String(orig.inputWeightKg ?? orig.input_weight_kg ?? '') !== String(g.inputWeightKg)
+              : !D(g.entryQty || 0).eq(D(orig.entryQty ?? orig.entry_qty ?? 0));
+            const resolvedUnitId = g.unitId || units.find((u) => u.name === g.entryUnit)?.id || '';
+            const unitChanged =
+              (resolvedUnitId && String(resolvedUnitId) !== String(orig.unit_id || '')) ||
+              String(g.entryUnit || '') !== String(orig.entryUnit || orig.unit_label_snapshot || '');
+            if (rateChanged || qtyChanged || unitChanged) {
+              const useWeight = g.inputWeightKg != null && g.inputWeightKg !== '';
+              goodsEdits.push({
+                id: g.id,
+                ...(resolvedUnitId ? { unitId: resolvedUnitId } : {}),
+                ...(useWeight ? { inputWeightKg: g.inputWeightKg } : { entryQty: g.entryQty }),
+                entryRate: g.entryRate,
+              });
+            }
+            if (g.brokerObId) {
+              const nextManual = g.brokerageMethod === 'MANUAL' ? g.brokerageManualAmount : null;
+              const nextRate = g.brokerageMethod === 'MANUAL' ? '0' : g.brokerageRatePerKg;
+              const origMethod = orig.brokerageMethod || (orig.brokerageManualAmount != null ? 'MANUAL' : 'PER_KG');
+              const origAmt = orig.brokerageAmount ?? '0';
+              const brkChanged =
+                g.brokerageMethod !== origMethod ||
+                (nextManual != null && !D(nextManual || 0).eq(D(orig.brokerageManualAmount ?? origAmt))) ||
+                (nextManual == null && !D(nextRate || 0).eq(D(orig.brokerageRatePerKg ?? 0)));
+              if (brkChanged) {
+                brokerageEdits.push({
+                  id: g.brokerObId,
+                  brokerageMethod: g.brokerageMethod === 'MANUAL' ? 'MANUAL' : 'PER_KG',
+                  ...(g.brokerageMethod === 'MANUAL'
+                    ? { brokerageManualAmount: nextManual }
+                    : { brokerageRatePerKg: nextRate }),
+                });
+              }
+            }
+          }
+          for (const ex of draft.expenses) {
+            if (!ex.id) continue;
+            const orig = (existingTrip.expenses || []).find((oe) => oe.id === ex.id);
+            if (!orig) continue;
+            if (!D(ex.amount || 0).eq(D(orig.amount || 0))) {
+              expenseEdits.push({ id: ex.id, amount: ex.amount });
+            }
+          }
+        }
+
+        const hasRevisions = goodsEdits.length || brokerageEdits.length || expenseEdits.length;
         saveMutation.mutate({
           truckRegistration: draft.truck.trim(), originCity: draft.from.trim(), destinationCity: draft.to.trim(),
           driver: draft.driver || '', driverPhone: draft.driverPhone || '', notes: draft.notes || '',
@@ -687,6 +788,16 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
           ...(canEditLoad && loadChanged && prepared.tripLoad ? { tripLoad: prepared.tripLoad } : {}),
           idempotencyKey: createRequestKey,
           ...(goods.length || expenses.length || bardanaItems.length ? { additions: { effectiveDate: additionDate, goods, expenses, bardanaItems } } : {}),
+          ...(hasRevisions
+            ? {
+                revisionPayload: {
+                  credentials: { username: editAuth.username, password: editAuth.password },
+                  goodsEdits,
+                  brokerageEdits,
+                  expenseEdits,
+                },
+              }
+            : {}),
         });
       } else saveMutation.mutate(prepared);
     } catch (err) {
@@ -754,7 +865,9 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
       {isEdit && (
         <p className="text-[12px] text-[var(--erp-muted)]">
-          Add and edit new commodity, brokerage, expense and Bardana lines, then Save Trip Changes. Existing posted entries are read-only. Editing or deleting those entries requires a separate accounting correction workflow.
+          {editAuth
+            ? 'Password unlocked: edit trip details, existing posted amounts/rates/brokerage/expenses, or add new lines, then click Save Trip Changes. Existing payments stay intact; any overpayment moves to Advance/Refund Receivable.'
+            : 'Add and edit new commodity, brokerage, expense and Bardana lines, then Save Trip Changes. Existing posted entries are read-only. Editing or deleting those entries requires a separate accounting correction workflow.'}
         </p>
       )}
 
@@ -791,11 +904,11 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
               return (
                 <fieldset
-                  disabled={isEdit && (Boolean(g.id) || existingTrip.status === 'Closed')}
+                  disabled={isEdit && ((!editAuth && Boolean(g.id)) || existingTrip.status === 'Closed')}
                   key={g.localKey}
                   className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                 >
-                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
+                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">{editAuth ? 'Posted entry (Unlocked — editable)' : 'Posted entry'}</legend>}
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-[13px] text-[var(--erp-ink)]">
                       Commodity Line #{idx + 1}
@@ -862,7 +975,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         const mode = e.target.value;
                         const unit = mode === 'BAGS' ? units.find(u => u.active !== false && u.unit_kind === 'BAG') : units.find(u => u.active !== false && u.unit_kind === 'KG');
                         if (!unit) { setErrorMsg('Create an active measurement unit for this mode first.'); return; }
-                        updateGoodLine(idx, { purchaseMode: mode, inputWeightKg: mode === 'WEIGHT' ? '' : null, entryQty: '', entryRate: '', entryUnit: unit.name, kgPerUnit: unit.kgPerUnit });
+                        updateGoodLine(idx, { purchaseMode: mode, inputWeightKg: mode === 'WEIGHT' ? '' : null, entryQty: '', entryRate: '', unitId: unit.id, entryUnit: unit.name, kgPerUnit: unit.kgPerUnit });
                       }}>
                         <option value="WEIGHT">Weight</option>
                         <option value="BAGS">Bags</option>
@@ -888,6 +1001,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         onChange={(e) => {
                           const u = units.find((x) => x.name === e.target.value);
                           updateGoodLine(idx, {
+                            unitId: u ? u.id : '',
                             entryUnit: e.target.value,
                             kgPerUnit: u ? u.kgPerUnit : 1,
                           });
@@ -906,7 +1020,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                         type="number"
                         min="0"
                         step="0.01"
-                        value={isEdit && g.id ? formatPostedRate(g.entryRate) : g.entryRate}
+                        value={isEdit && g.id && !editAuth ? formatPostedRate(g.entryRate) : g.entryRate}
                         title={isEdit && g.id ? compactPurchaseDecimal(g.entryRate) : undefined}
                         onChange={(e) => updateGoodLine(idx, { entryRate: e.target.value })}
                         placeholder="0.00"
@@ -982,10 +1096,17 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                       <Label>Remaining Payable</Label>
                       <Input value={`Rs. ${formatPkr(due)}`} readOnly />
                       {goodsOverpaid && (
-                        <p className="text-[11px] text-[var(--erp-danger)] font-medium mt-1">
-                          Paid amount cannot exceed purchase amount (Rs.{' '}
-                          {formatPkr(calc.purchaseAmount)}).
-                        </p>
+                        isEdit && g.id && editAuth && paid.gt(calc.purchaseAmount) ? (
+                          <p className="text-[11px] text-[#b45309] font-medium mt-1">
+                            Overpayment of Rs. {formatPkr(sub(paid, calc.purchaseAmount))} will move to
+                            Advance / Refund Receivable (ADV-xxxxx) on save.
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-[var(--erp-danger)] font-medium mt-1">
+                            Paid amount cannot exceed purchase amount (Rs.{' '}
+                            {formatPkr(calc.purchaseAmount)}).
+                          </p>
+                        )
                       )}
                     </div>
                   </div>
@@ -1015,11 +1136,11 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
               return (
                 <fieldset
-                  disabled={isEdit && (Boolean(g.id) || existingTrip.status === 'Closed')}
+                  disabled={isEdit && ((!editAuth && Boolean(g.id)) || existingTrip.status === 'Closed')}
                   key={g.localKey}
                   className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                 >
-                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
+                    {isEdit && g.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">{editAuth ? 'Posted entry (Unlocked — editable)' : 'Posted entry'}</legend>}
                   <div className="flex items-center justify-between">
                     <strong className="text-[13px] text-[var(--erp-ink)]">
                       Line #{idx + 1}: {g.commodity || 'Commodity'} ({compactPurchaseDecimal(calc.weightKg)} KG)
@@ -1071,7 +1192,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
                             type="number"
                             min="0"
                             step="0.000001"
-                            value={isEdit && g.id ? formatPostedRate(g.brokerageRatePerKg) : g.brokerageRatePerKg}
+                            value={isEdit && g.id && !editAuth ? formatPostedRate(g.brokerageRatePerKg) : g.brokerageRatePerKg}
                             title={isEdit && g.id ? compactPurchaseDecimal(g.brokerageRatePerKg) : undefined}
                             onChange={(e) => updateGoodLine(idx, { brokerageRatePerKg: e.target.value })}
                           />
@@ -1410,11 +1531,11 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
 
                 return (
                   <fieldset
-                    disabled={isEdit && (Boolean(ex.id) || existingTrip.status === 'Closed')}
+                    disabled={isEdit && ((!editAuth && Boolean(ex.id)) || existingTrip.status === 'Closed')}
                     key={ex.localKey}
                     className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3"
                   >
-                    {isEdit && ex.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">Posted entry</legend>}
+                    {isEdit && ex.id && <legend className="px-2 text-[11px] text-[var(--erp-muted)]">{editAuth ? 'Posted entry (Unlocked — editable)' : 'Posted entry'}</legend>}
                     <div className="flex items-center justify-between">
                       <strong className="text-[13px] text-[var(--erp-ink)]">
                         Expense #{idx + 1}

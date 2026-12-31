@@ -3,6 +3,7 @@ import { D, add, sub, toFixed2 } from '../utils/money.js';
 import { nextDocumentCode } from './sequenceService.js';
 import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './documentService.js';
 import { postJournalEntry, resolveSystemAccounts } from './accountingService.js';
+import { EFFECTIVE_RECEIPT_WEIGHT_SQL } from './commodityStoreService.js';
 
 // Links an ALREADY POSTED stock-out to exactly one real Registered Trip.
 // This runs inside the caller's transaction both for new trucks and for legacy SDP rows.
@@ -62,7 +63,20 @@ export async function linkStoreDispatchToTrip(client, { storeId, dispatchId, tri
             JOIN public.chart_accounts a ON a.id = l.chart_account_id AND a.system_key = 'WIP'
             WHERE l.trip_id = $1
         `, [d.source_trip_id]),
-        client.query('SELECT COALESCE(SUM(purchase_amount), 0)::numeric(18,2) AS purchase_total FROM public.trip_purchase_lines WHERE trip_id = $1', [d.source_trip_id]),
+        client.query(`SELECT COALESCE(SUM(
+            COALESCE(
+                (SELECT (ch->>'newAmount')::numeric(18,2)
+                 FROM public.audit_events ae,
+                      jsonb_array_elements(ae.safe_change_summary->'changes') ch
+                 WHERE ae.action = 'REVISE_TRIP_POSTED_LINES'
+                   AND ae.target_document_id = l.trip_id
+                   AND ch->>'id' = l.document_id::text
+                   AND ch->>'newAmount' IS NOT NULL
+                 ORDER BY ae.recorded_at DESC
+                 LIMIT 1),
+                l.purchase_amount
+            )
+        ), 0)::numeric(18,2) AS purchase_total FROM public.trip_purchase_lines l WHERE l.trip_id = $1`, [d.source_trip_id]),
         client.query(`SELECT COALESCE(SUM(allocated_material_cost),0)::numeric(18,2) AS material,
             COALESCE(SUM(allocated_overhead_cost),0)::numeric(18,2) AS overhead,
             COALESCE(SUM(dl.dispatched_weight_kg),0)::numeric(18,6) AS linked_kg
@@ -70,7 +84,7 @@ export async function linkStoreDispatchToTrip(client, { storeId, dispatchId, tri
             JOIN public.commodity_store_dispatch_lines dl ON dl.dispatch_id = l.dispatch_id
             WHERE l.source_trip_id = $1`, [d.source_trip_id]),
         client.query(`
-            SELECT COALESCE(SUM(r.received_weight_kg),0)::numeric(18,6) AS received,
+            SELECT COALESCE(SUM(${EFFECTIVE_RECEIPT_WEIGHT_SQL}),0)::numeric(18,6) AS received,
                 COALESCE(SUM((SELECT COALESCE(SUM(x.dispatched_weight_kg),0)
                     FROM public.commodity_store_dispatch_lines x WHERE x.receipt_id = r.id)),0)::numeric(18,6) AS sent
             FROM public.commodity_store_receipts r WHERE r.source_trip_id = $1

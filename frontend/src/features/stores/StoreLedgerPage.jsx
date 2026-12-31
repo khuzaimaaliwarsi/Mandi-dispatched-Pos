@@ -115,7 +115,12 @@ export function StoreLedgerStatement() {
     { id: 'confirmBags', header: 'Receipt count', cell: ({ row }) => row.original.movement_type === 'STOCK_IN' && row.original.in_bags == null && row.original.receipt_id
       ? <ConfirmStoreBags storeId={storeId} receiptId={row.original.receipt_id} /> : '—' },
     ...[['in_bags','Bags In'],['out_bags','Bags Out'],['bag_balance','Bags Remaining']].map(([key, header]) => ({
-      id: key, header, meta: { numeric: true }, cell: ({ row }) => row.original[key] == null ? 'Uncounted' : Number(row.original[key]).toLocaleString('en-PK')
+      id: key, header, meta: { numeric: true }, cell: ({ row }) =>
+        row.original.id === 'opening' && (key === 'in_bags' || key === 'out_bags')
+          ? '—'
+          : row.original[key] == null
+            ? 'Uncounted'
+            : Number(row.original[key]).toLocaleString('en-PK')
     })),
     ...[['in_kg','In KG'],['out_kg','Out KG'],['balance','Balance KG']].map(([key, header]) => ({
       id: key, header, meta: { numeric: true }, cell: ({ row }) => formatKg(row.original[key])

@@ -69,7 +69,7 @@ export function buildStatement(party, rows, {from = '', to, currentDate}) {
         dr += debit; cr += credit;
         const source = r.action === 'ORIGIN';
         const ob = source ? { id: r.obligation_id, ref: r.source_id, receipt: r.direction === 'AR', tripId: r.trip_id, desc: r.description, sourceType: opening(r) ? 'Opening' : r.trip_id ? 'Trip' : 'Inventory', docKind: r.obligation_kind === 'POS_SALE' ? 'Sale' : '' } : null;
-        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, truckRegistration: r.truck_registration || null, weightKg: r.weight_kg ?? null, entryQty: r.entry_qty ?? null, entryUnit: r.unit_label_snapshot || null, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
+        events.push({ id: r.event_id + ':' + r.row_id + suffix, date: r.date, ref: r.document_id, docRef: r.source_id, displayRef: r.display_code, displayDocRef: r.source_code, tripId: r.trip_id || null, action: r.action, truckRegistration: r.truck_registration || null, weightKg: r.weight_kg ?? null, entryQty: r.entry_qty ?? null, entryUnit: r.unit_label_snapshot || null, desc: description, dr: money(debit), cr: money(credit), runningBalance: money(running), runningLabel: label(running), currentDue: source ? money(current.get(r.obligation_id)?.amount ?? zero) : null, source, obligation: ob, voided: false });
     }
     for (const r of byDate(rows, to)) {
         if (r.action === 'REFUND') {
@@ -126,13 +126,13 @@ export async function loadLedgerRows(db, partyIds) {
     ) SELECT ev.*, ev.event_date::text AS date,
         t.truck_registration,
         CASE
-            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.weight_kg
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN COALESCE(pl.weight_kg, adj.new_weight_kg)
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN tb.weight_kg
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI' THEN rsu.sold_kg
             ELSE NULL
         END AS weight_kg,
         CASE
-            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.entry_qty
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN COALESCE(pl.entry_qty, adj.new_entry_qty)
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN bpl.entry_qty
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI'
                  AND t.dispatch_load IS NOT NULL
@@ -143,7 +143,7 @@ export async function loadLedgerRows(db, partyIds) {
             ELSE NULL
         END AS entry_qty,
         CASE
-            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN pl.unit_label_snapshot
+            WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SUPPLIER_PURCHASE' THEN COALESCE(pl.unit_label_snapshot, adj.unit_label_snapshot)
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'BROKERAGE' THEN bpl.unit_label_snapshot
             WHEN ev.action = 'ORIGIN' AND ev.obligation_kind = 'SAAFI_BIKRI'
                  AND t.dispatch_load IS NOT NULL
@@ -159,6 +159,19 @@ export async function loadLedgerRows(db, partyIds) {
       LEFT JOIN public.trip_brokerage tb ON tb.document_id = ev.source_id
       LEFT JOIN public.trip_purchase_lines bpl ON bpl.document_id = tb.purchase_line_id
       LEFT JOIN public.rd_sale_updates rsu ON rsu.document_id = ev.source_id
+      LEFT JOIN LATERAL (
+          SELECT (ch->>'newWeightKg')::numeric AS new_weight_kg,
+                 (ch->>'newEntryQty')::numeric AS new_entry_qty,
+                 COALESCE(NULLIF(ch->>'newUnitLabel', ''), apl.unit_label_snapshot) AS unit_label_snapshot
+          FROM public.audit_events ae
+          CROSS JOIN jsonb_array_elements(ae.safe_change_summary->'changes') ch
+          LEFT JOIN public.trip_purchase_lines apl ON apl.document_id::text = ch->>'id'
+          WHERE ae.action = 'REVISE_TRIP_POSTED_LINES'
+            AND ae.target_document_id = ev.trip_id
+            AND ch->>'docCode' = ev.source_code
+            AND ch->>'newWeightKg' IS NOT NULL
+          LIMIT 1
+      ) adj ON ev.action = 'ORIGIN' AND ev.source_code LIKE 'ADJ-%'
       ORDER BY ev.event_date, ev.posting_seq, ev.row_id`, [partyIds]);
     return rows;
 }

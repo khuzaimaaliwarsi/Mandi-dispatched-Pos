@@ -16,6 +16,7 @@ import { MoneyCell } from '@/components/shared/MoneyCell';
 import { LoadingState } from '@/components/shared/LoadingState';
 import { ConfirmAction } from '@/components/shared/ConfirmAction';
 import { StartTripDialog } from './StartTripDialog';
+import { TripEditUnlockDialog } from './TripEditUnlockDialog';
 import { SettlementDialog } from '@/features/parties/SettlementDialog';
 import { TripPaymentsDialog } from '@/features/saafi-bikri/TripPaymentsDialog';
 import { TripVoidDialog } from '@/features/saafi-bikri/TripVoidDialog';
@@ -39,6 +40,7 @@ export function ViewTripPage() {
   const queryClient = useQueryClient();
 
   const [startOpen, setStartOpen] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const [closeError, setCloseError] = useState('');
   const [settlementConfig, setSettlementConfig] = useState(null);
@@ -87,29 +89,33 @@ export function ViewTripPage() {
   const costRows = [];
   (trip.goods || []).forEach((g, idx) => {
     const calc = calcPurchaseLine(g);
+    const baseAmt = g.origPurchaseAmount != null ? toFixed2(g.origPurchaseAmount) : calc.purchaseAmount;
+    const baseQty = g.origEntryQty != null ? { ...g, entryQty: g.origEntryQty, entryUnit: g.origEntryUnit || g.entryUnit } : g;
+    const baseWeight = g.origWeightKg != null ? g.origWeightKg : calc.weightKg;
     const paid = sumBy(g.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
-    const due = sub(calc.purchaseAmount, paid);
+    const due = sub(baseAmt, paid);
     costRows.push({
       id: g.id || `${trip.id}-GOODS-${idx}`,
       category: 'Supplier',
       party: g.supplier || 'Cash Supplier',
       anonymous: Boolean(g.anonymous),
-      particulars: formatPurchaseParticulars(g, calc.weightKg),
-      amount: calc.purchaseAmount,
+      particulars: formatPurchaseParticulars(baseQty, baseWeight),
+      amount: baseAmt,
       paid: toFixed2(paid),
       due: toFixed2(due),
     });
 
-    if (D(calc.brokerageAmount).gt(0)) {
+    const baseBrkAmt = g.origBrokerageAmount != null ? toFixed2(g.origBrokerageAmount) : calc.brokerageAmount;
+    if (D(baseBrkAmt).gt(0)) {
       const bpaid = sumBy(g.bpay || [], (p) => (p.reversed ? 0 : p.amount || 0));
-      const bdue = sub(calc.brokerageAmount, bpaid);
+      const bdue = sub(baseBrkAmt, bpaid);
       costRows.push({
         id: g.brokerObId || `${trip.id}-BROKER-${idx}`,
         category: 'Broker',
         party: g.broker || 'Broker',
         anonymous: false,
-        particulars: isManualBrokerage(g) ? 'Brokerage · Manual Amount' : `Brokerage · ${D(calc.weightKg).toFixed()} KG × ${formatPostedRate(D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed())}`,
-        amount: calc.brokerageAmount,
+        particulars: isManualBrokerage(g) ? 'Brokerage · Manual Amount' : `Brokerage · ${D(baseWeight).toFixed()} KG × ${formatPostedRate(D(g.brokerageRatePerKg ?? g.brokerRate ?? 0).toFixed())}`,
+        amount: baseBrkAmt,
         paid: toFixed2(bpaid),
         due: toFixed2(bdue),
       });
@@ -141,6 +147,96 @@ export function ViewTripPage() {
       amount: toFixed2(ex.amount || 0),
       paid: toFixed2(paid),
       due: toFixed2(due),
+    });
+  });
+
+  (trip.costRevisions || []).forEach((rev, idx) => {
+    if (rev.eventKind !== 'TRIP_COST_REVISION' || rev.direction !== 'AP') return;
+    const paid = sumBy(rev.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
+    const due = sub(rev.amount || 0, paid);
+    const kindLabel =
+      rev.obligationKind === 'BROKERAGE'
+        ? 'Brokerage Adj.'
+        : rev.obligationKind === 'SUPPLIER_PURCHASE'
+          ? 'Supplier Adj.'
+          : 'Expense Adj.';
+    const rateText =
+      rev.newEntryRate != null
+        ? rev.oldEntryRate != null && !D(rev.oldEntryRate).eq(D(rev.newEntryRate))
+          ? `Rate ${formatPostedRate(rev.oldEntryRate)} → ${formatPostedRate(rev.newEntryRate)}`
+          : `Rate ${formatPostedRate(rev.newEntryRate)}`
+        : '';
+    const adjParts = [rev.displayCode];
+    if (rev.newWeightKg) {
+      const qtyText =
+        rev.newEntryQty && rev.unitLabel && !/^kg$/i.test(String(rev.unitLabel).trim())
+          ? `${Number(rev.newEntryQty).toLocaleString('en-US', { maximumFractionDigits: 2 })} × ${rev.unitLabel} `
+          : '';
+      adjParts.push(`${qtyText}(${formatKg(rev.newWeightKg)})`);
+    }
+    if (rateText) adjParts.push(rateText);
+    if (rev.reason) adjParts.push(rev.reason);
+    const adjParticulars = adjParts.join(' · ');
+    costRows.push({
+      id: rev.id || `${trip.id}-REV-${idx}`,
+      obligationId: rev.id,
+      partyId: rev.partyId,
+      category: kindLabel,
+      party: rev.partyName || '—',
+      anonymous: !rev.partyId,
+      particulars: adjParticulars,
+      amount: toFixed2(rev.amount || 0),
+      paid: toFixed2(paid),
+      due: toFixed2(due),
+    });
+  });
+
+  (trip.costCredits || []).forEach((cr, idx) => {
+    if (cr.direction !== 'AP') return;
+    const negAmt = toFixed2(D(cr.amount || 0).negated());
+    const kindLabel =
+      cr.obligationKind === 'BROKERAGE'
+        ? 'Brokerage Credit'
+        : cr.obligationKind === 'SUPPLIER_PURCHASE'
+          ? 'Supplier Credit'
+          : 'Expense Credit';
+    const rateText =
+      cr.newEntryRate != null
+        ? cr.oldEntryRate != null && !D(cr.oldEntryRate).eq(D(cr.newEntryRate))
+          ? `Rate ${formatPostedRate(cr.oldEntryRate)} → ${formatPostedRate(cr.newEntryRate)}`
+          : `Rate ${formatPostedRate(cr.newEntryRate)}`
+        : '';
+    const crParts = [cr.displayCode];
+    if (rateText) crParts.push(rateText);
+    if (cr.reason) crParts.push(cr.reason);
+    costRows.push({
+      id: cr.id || `${trip.id}-CR-${idx}`,
+      obligationId: cr.obligationId,
+      partyId: cr.partyId,
+      category: kindLabel,
+      party: cr.partyName || '—',
+      anonymous: true,
+      particulars: crParts.join(' · '),
+      amount: negAmt,
+      paid: '0.00',
+      due: negAmt,
+    });
+  });
+
+  (trip.costRevisions || []).forEach((rev, idx) => {
+    if (rev.eventKind !== 'TRIP_EDIT_OVERPAYMENT_CREDIT') return;
+    const negAmt = toFixed2(D(rev.amount || 0).negated());
+    costRows.push({
+      id: rev.id || `${trip.id}-ADV-${idx}`,
+      obligationId: rev.id,
+      partyId: rev.partyId,
+      category: 'Advance / Refund',
+      party: rev.partyName || '—',
+      anonymous: true,
+      particulars: `${rev.displayCode}${rev.reason ? ` · ${rev.reason}` : ''}`,
+      amount: negAmt,
+      paid: '0.00',
+      due: negAmt,
     });
   });
 
@@ -290,7 +386,7 @@ export function ViewTripPage() {
               Print / 80mm &amp; A4
             </Button>
             {!isClosed && (
-              <Button onClick={() => navigate(`/trips/${trip.id}/edit`)}>Edit trip</Button>
+              <Button onClick={() => setUnlockOpen(true)}>Edit trip</Button>
             )}
             {canStartTrip(trip) && (trip.status !== 'At Store' || Number(trip.storeAvailableKg) > 0) && (
               <Button variant="primary" onClick={() => setStartOpen(true)}>
@@ -629,6 +725,15 @@ export function ViewTripPage() {
       </SectionPanel>
 
       <StartTripDialog trip={trip} open={startOpen} onOpenChange={setStartOpen} />
+
+      <TripEditUnlockDialog
+        open={unlockOpen}
+        onOpenChange={setUnlockOpen}
+        tripCode={trip.code || trip.display_code}
+        onUnlocked={(editAuth) =>
+          navigate(`/trips/${trip.id}/edit`, { state: { editAuth } })
+        }
+      />
 
       <ConfirmAction
         open={closeOpen}

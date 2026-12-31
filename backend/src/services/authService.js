@@ -28,6 +28,37 @@ export function generateRawSessionToken() {
     return crypto.randomBytes(32).toString('base64url');
 }
 
+export async function verifyUserCredentials({ username, password }, { dbPool = pool } = {}) {
+    const normalized = String(username || '').trim().toLowerCase();
+    if (!normalized || !password) {
+        throw new AuthError('Invalid username or password');
+    }
+
+    const userRes = await dbPool.query(
+        `SELECT id, username, display_name, password_hash, active
+         FROM public.users
+         WHERE lower(btrim(username)) = $1
+         LIMIT 1`,
+        [normalized]
+    );
+
+    if (userRes.rows.length === 0 || !userRes.rows[0].active) {
+        throw new AuthError('Invalid username or password');
+    }
+
+    const user = userRes.rows[0];
+    const ok = await verifyPassword(user.password_hash, password);
+    if (!ok) {
+        throw new AuthError('Invalid username or password');
+    }
+
+    return {
+        id: user.id,
+        username: user.username,
+        displayName: user.display_name
+    };
+}
+
 export async function loginAdmin(
     { username, password, ttlHours = 24 },
     { dbPool = pool, txRunner = withTransaction } = {}

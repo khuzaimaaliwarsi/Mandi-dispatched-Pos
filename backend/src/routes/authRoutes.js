@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validateBody } from '../middleware/validate.js';
 import { loginLimiter } from '../middleware/rateLimit.js';
 import { SESSION_COOKIE_NAME } from '../middleware/auth.js';
-import { changeAdminPassword, loginAdmin, logoutSessionByToken, verifyPassword } from '../services/authService.js';
+import { changeAdminPassword, loginAdmin, logoutSessionByToken, verifyPassword, verifyUserCredentials } from '../services/authService.js';
 import { ValidationError, ConflictError, AuthError } from '../utils/errors.js';
 import { pool } from '../db/pool.js';
 import { getPublicBranding } from '../services/settingsService.js';
@@ -76,6 +76,18 @@ export function createAuthRouter({ env, authenticate, dbPool = pool }) {
                 path: '/'
             });
             return res.status(200).json({ ok: true });
+        } catch (err) {
+            return next(err);
+        }
+    });
+
+    router.post('/verify-credentials', authenticate, loginLimiter, validateBody(loginSchema), async (req, res, next) => {
+        try {
+            const user = await verifyUserCredentials(
+                { username: req.validatedBody.username, password: req.validatedBody.password },
+                { dbPool }
+            );
+            return res.status(200).json({ ok: true, user });
         } catch (err) {
             return next(err);
         }

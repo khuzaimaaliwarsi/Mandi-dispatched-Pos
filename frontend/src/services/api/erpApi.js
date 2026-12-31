@@ -97,6 +97,8 @@ export const erpApi = {
     me: () => apiRequest('/api/v1/auth/me'),
     getBranding: async () => (await apiRequest('/api/v1/auth/branding')).branding,
     login: (payload) => apiRequest('/api/v1/auth/login', { method: 'POST', body: payload }),
+    verifyCredentials: (payload) =>
+      apiRequest('/api/v1/auth/verify-credentials', { method: 'POST', body: payload }),
     logout: () => apiRequest('/api/v1/auth/logout', { method: 'POST' }),
     updateProfile: (payload) =>
       apiRequest('/api/v1/auth/profile', { method: 'PATCH', body: payload }),
@@ -224,6 +226,10 @@ export const erpApi = {
       return apiRequest(`/api/v1/trips/${id}`, { method: 'PATCH', body: payload }).then(
         (r) => r.trip
       );
+    },
+    revise: (id, payload) => {
+      if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));
+      return apiRequest(`/api/v1/trips/${id}/revisions`, { method: 'POST', body: payload });
     },
     dispatch: (id, payload) => {
       if (!id || id === 'undefined') return Promise.reject(new Error('Invalid trip ID'));

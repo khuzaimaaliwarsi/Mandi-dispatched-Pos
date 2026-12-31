@@ -7,7 +7,7 @@ import { postJournalEntry, resolveSystemAccounts } from './accountingService.js'
 import { postSettlement } from './settlementService.js';
 import { issueToTrip, reconcileTripIssue } from './inventoryService.js';
 import { resolveTripLoad } from './tripLoad.js';
-import { ensureCommodityStore, recordStoreReceiptsForTrip } from './commodityStoreService.js';
+import { EFFECTIVE_RECEIPT_WEIGHT_SQL, ensureCommodityStore, recordStoreReceiptsForTrip } from './commodityStoreService.js';
 import { resolveTripPurchaseInput } from './tripPurchaseInput.mjs';
 import { resolveTripBrokerageInput } from './tripBrokerageInput.mjs';
 import { enrichTripRead } from './tripReadModel.js';
@@ -89,7 +89,7 @@ export async function getTrip(dbPool, tripId) {
     // This is informational stock, not another purchase or financial posting.
     if (!linked.rows.length && tripRead.status === 'At Store') {
         const stock = await dbPool.query(`
-            SELECT COALESCE(SUM(r.received_weight_kg - COALESCE((
+            SELECT COALESCE(SUM(${EFFECTIVE_RECEIPT_WEIGHT_SQL} - COALESCE((
                 SELECT SUM(dl.dispatched_weight_kg)
                 FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id
             ), 0)), 0)::text AS available_kg

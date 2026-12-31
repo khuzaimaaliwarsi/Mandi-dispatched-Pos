@@ -3,6 +3,7 @@ import { createBusinessDocument, createPostingEvent, recordAuditEvent } from './
 import { nextDocumentCode } from './sequenceService.js';
 import { isValidIsoDate, todayKarachi } from '../utils/dates.js';
 import { linkStoreDispatchToTrip } from './storeDispatchTripService.js';
+import { EFFECTIVE_RECEIPT_WEIGHT_SQL } from './commodityStoreService.js';
 
 const decimal = (value) => typeof value === 'number' || typeof value === 'string'
     ? String(value).trim() : '';
@@ -37,11 +38,23 @@ export async function createStoreDispatch(client, {
     // PostgreSQL transaction advisory locks also protect the DB trigger below.
     await client.query("SELECT pg_advisory_xact_lock(hashtext('store-dispatch'), hashtext($1::text))", [receiptId]);
     const { rows } = await client.query(`
-        SELECT r.id, r.store_id, r.received_weight_kg,
+        SELECT r.id, r.store_id, ${EFFECTIVE_RECEIPT_WEIGHT_SQL} AS received_weight_kg,
             (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
             (SELECT COALESCE(SUM(d.actual_loaded_bags),0) FROM public.commodity_store_dispatch_lines dl
              JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id WHERE dl.receipt_id=r.id) AS sent_bags,
-            r.source_trip_id, r.received_date::text AS received_date, l.purchase_amount
+            r.source_trip_id, r.received_date::text AS received_date,
+            COALESCE(
+                (SELECT (ch->>'newAmount')::numeric(18,2)
+                 FROM public.audit_events ae,
+                      jsonb_array_elements(ae.safe_change_summary->'changes') ch
+                 WHERE ae.action = 'REVISE_TRIP_POSTED_LINES'
+                   AND ae.target_document_id = r.source_trip_id
+                   AND ch->>'id' = r.purchase_line_id::text
+                   AND ch->>'newAmount' IS NOT NULL
+                 ORDER BY ae.recorded_at DESC
+                 LIMIT 1),
+                l.purchase_amount
+            ) AS purchase_amount
         FROM public.commodity_store_receipts r
         JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
         WHERE r.id = $1 AND r.store_id = $2
@@ -140,9 +153,9 @@ export async function listStoreStockLedger(db, storeId) {
                 source.display_code AS reference, source.display_code AS source_trip_code,
                 l.commodity, l.variety, l.lot_number,
                 t.truck_registration AS truck_registration,
-                r.received_weight_kg AS in_kg, 0::numeric AS out_kg,
+                ${EFFECTIVE_RECEIPT_WEIGHT_SQL} AS in_kg, 0::numeric AS out_kg,
                 bc.received_bags::bigint AS in_bags, 0::bigint AS out_bags,
-                r.received_weight_kg AS delta_kg
+                ${EFFECTIVE_RECEIPT_WEIGHT_SQL} AS delta_kg
             FROM public.commodity_store_receipts r
             JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
             JOIN public.business_documents source ON source.id = r.source_trip_id

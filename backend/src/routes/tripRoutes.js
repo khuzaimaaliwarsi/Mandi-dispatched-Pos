@@ -4,6 +4,9 @@ import { validContactPhone } from '../utils/contactPhone.js';
 import { pool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { validateBody } from '../middleware/validate.js';
+import { loginLimiter } from '../middleware/rateLimit.js';
+import { verifyUserCredentials } from '../services/authService.js';
+import { reviseTripPostedLines } from '../services/tripRevisionService.js';
 import { withIdempotency } from '../services/idempotencyService.js';
 import { listTripStoreAvailableLots } from '../services/commodityStoreService.js';
 import { createStoreDispatch } from '../services/storeDispatchService.js';
@@ -325,6 +328,59 @@ export function createTripRouter({ dbPool = pool } = {}) {
                 { dbPool }
             );
             return res.json({ trip: closed });
+        } catch (err) {
+            return next(err);
+        }
+    });
+
+    const reviseTripSchema = z.object({
+        credentials: z.object({
+            username: z.string().trim().min(1, 'Username or email is required').max(120),
+            password: z.string().min(1, 'Password is required').max(256)
+        }).strict(),
+        effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        goodsEdits: z.array(z.object({
+            id: z.string().uuid(),
+            commodity: z.string().trim().min(1).max(120).optional(),
+            variety: z.string().max(120).optional(),
+            lotNumber: z.string().max(80).nullable().optional(),
+            supplierBillRef: z.string().max(80).optional(),
+            unitId: z.string().uuid().optional(),
+            entryQty: z.union([z.string(), z.number()]).optional(),
+            inputWeightKg: z.union([z.string(), z.number()]).nullable().optional(),
+            entryRate: z.union([z.string(), z.number()]).optional()
+        }).strict()).max(200).default([]),
+        brokerageEdits: z.array(z.object({
+            id: z.string().uuid(),
+            brokerageMethod: z.enum(['PER_KG', 'MANUAL']).optional(),
+            brokerageRatePerKg: z.union([z.string(), z.number()]).optional(),
+            brokerageManualAmount: z.union([z.string(), z.number()]).nullable().optional()
+        }).strict()).max(200).default([]),
+        expenseEdits: z.array(z.object({
+            id: z.string().uuid(),
+            expenseType: z.string().trim().min(1).max(80).optional(),
+            details: z.string().max(300).optional(),
+            amount: z.union([z.string(), z.number()])
+        }).strict()).max(200).default([])
+    }).strict();
+
+    router.post('/:id/revisions', loginLimiter, validateBody(reviseTripSchema), async (req, res, next) => {
+        try {
+            const { credentials, effectiveDate, goodsEdits, brokerageEdits, expenseEdits } = req.validatedBody;
+            const verifiedUser = await verifyUserCredentials(credentials, { dbPool });
+            const result = await withTransaction(
+                (client) => reviseTripPostedLines(client, {
+                    tripId: req.params.id,
+                    goodsEdits,
+                    brokerageEdits,
+                    expenseEdits,
+                    effectiveDate,
+                    actorUserId: verifiedUser.id,
+                    requestId: req.requestId
+                }),
+                { dbPool }
+            );
+            return res.json({ revision: result, verifiedUser });
         } catch (err) {
             return next(err);
         }

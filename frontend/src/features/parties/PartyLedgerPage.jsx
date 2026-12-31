@@ -244,6 +244,8 @@ export function PartyLedgerPage() {
                   onClick={() =>
                     setViewEntity({
                       ...statement.party,
+                      tripId: ev.tripId || null,
+                      docRef: ev.displayRef || ev.displayDocRef || ev.docRef,
                       outstandingLabel: statement.closingLabel,
                     })
                   }

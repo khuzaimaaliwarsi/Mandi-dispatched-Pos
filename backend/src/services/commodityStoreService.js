@@ -1,6 +1,19 @@
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { recordAuditEvent } from './documentService.js';
 
+export const EFFECTIVE_RECEIPT_WEIGHT_SQL = `COALESCE(
+    (SELECT (ch->>'newWeightKg')::numeric
+     FROM public.audit_events ae,
+          jsonb_array_elements(ae.safe_change_summary->'changes') ch
+     WHERE ae.action = 'REVISE_TRIP_POSTED_LINES'
+       AND ae.target_document_id = r.source_trip_id
+       AND ch->>'id' = r.purchase_line_id::text
+       AND ch->>'newWeightKg' IS NOT NULL
+     ORDER BY ae.recorded_at DESC
+     LIMIT 1),
+    r.received_weight_kg
+)`;
+
 function storeInput({ name, location = '' }) {
     const cleanedName = String(name ?? '').trim();
     const cleanedLocation = String(location ?? '').trim();
@@ -31,12 +44,21 @@ export async function listCommodityStores(db) {
             (SELECT string_agg(DISTINCT NULLIF(l.variety, ''), ', ' ORDER BY NULLIF(l.variety, ''))
              FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
              WHERE r.store_id = s.id) AS varieties,
-            (SELECT string_agg(DISTINCT d.truck_registration, ', ' ORDER BY d.truck_registration)
-             FROM public.commodity_store_dispatches d WHERE d.store_id = s.id) AS truck_numbers,
+            (SELECT string_agg(DISTINCT trk, ', ' ORDER BY trk)
+             FROM (
+                 SELECT d.truck_registration AS trk
+                 FROM public.commodity_store_dispatches d
+                 WHERE d.store_id = s.id AND NULLIF(d.truck_registration, '') IS NOT NULL
+                 UNION
+                 SELECT t.truck_registration AS trk
+                 FROM public.commodity_store_receipts r
+                 JOIN public.trips t ON t.document_id = r.source_trip_id
+                 WHERE r.store_id = s.id AND NULLIF(t.truck_registration, '') IS NOT NULL
+             ) trks) AS truck_numbers,
             (SELECT string_agg(DISTINCT l.commodity, ', ' ORDER BY l.commodity)
              FROM public.commodity_store_receipts r JOIN public.trip_purchase_lines l ON l.document_id = r.purchase_line_id
              WHERE r.store_id = s.id) AS commodities,
-            COALESCE((SELECT SUM(r.received_weight_kg)
+            COALESCE((SELECT SUM(${EFFECTIVE_RECEIPT_WEIGHT_SQL})
                 FROM public.commodity_store_receipts r WHERE r.store_id = s.id), 0)::text AS stock_in_kg,
             COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                 FROM public.commodity_store_dispatch_lines dl
@@ -46,10 +68,10 @@ export async function listCommodityStores(db) {
              FROM public.commodity_store_receipts r
              JOIN public.trips t ON t.document_id = r.source_trip_id
              WHERE r.store_id = s.id AND t.status = 'At Store'
-               AND r.received_weight_kg > COALESCE((SELECT SUM(dl.dispatched_weight_kg)
+               AND ${EFFECTIVE_RECEIPT_WEIGHT_SQL} > COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                    FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id), 0)
              ) AS held_trip_count,
-            (SELECT COALESCE(SUM(r.received_weight_kg - COALESCE(
+            (SELECT COALESCE(SUM(${EFFECTIVE_RECEIPT_WEIGHT_SQL} - COALESCE(
                  (SELECT SUM(dl.dispatched_weight_kg) FROM public.commodity_store_dispatch_lines dl
                   WHERE dl.receipt_id = r.id), 0)), 0)::text
              FROM public.commodity_store_receipts r
@@ -141,7 +163,7 @@ export async function listStoreReceivedLots(db, storeId) {
             l.supplier_name_snapshot AS supplier,
             l.unit_label_snapshot AS unit_label,
             l.entry_qty::text AS purchased_qty,
-            r.received_weight_kg::text AS received_weight_kg,
+            (${EFFECTIVE_RECEIPT_WEIGHT_SQL})::text AS received_weight_kg,
             (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
             (SELECT COALESCE(SUM(d.actual_loaded_bags),0)::bigint
                 FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
@@ -153,7 +175,7 @@ export async function listStoreReceivedLots(db, storeId) {
             COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                 FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id), 0)::text AS dispatched_weight_kg,
             (CASE WHEN t.status = 'At Store' THEN
-                r.received_weight_kg - COALESCE((SELECT SUM(dl.dispatched_weight_kg)
+                ${EFFECTIVE_RECEIPT_WEIGHT_SQL} - COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                     FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id), 0)
                 ELSE 0 END)::text AS available_weight_kg,
             h.owner_name AS store_owner, h.phone AS store_contact,
@@ -181,7 +203,7 @@ export async function listTripStoreAvailableLots(db, sourceTripId) {
             l.commodity, COALESCE(l.lot_number, '') AS lot_number,
             l.unit_id, l.unit_label_snapshot, l.kg_per_unit::text AS kg_per_unit,
             r.received_date::text AS received_date,
-            r.received_weight_kg::text AS received_weight_kg,
+            (${EFFECTIVE_RECEIPT_WEIGHT_SQL})::text AS received_weight_kg,
             (SELECT b.received_bags FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS received_bags,
             (SELECT COALESCE(SUM(d.actual_loaded_bags),0)::bigint
                 FROM public.commodity_store_dispatch_lines dl JOIN public.commodity_store_dispatches d ON d.document_id=dl.dispatch_id
@@ -191,7 +213,7 @@ export async function listTripStoreAvailableLots(db, sourceTripId) {
                 WHERE dl.receipt_id=r.id),0) FROM public.commodity_store_bag_counts b WHERE b.receipt_id=r.id) AS available_bags,
             COALESCE((SELECT SUM(dl.dispatched_weight_kg) FROM public.commodity_store_dispatch_lines dl
                 WHERE dl.receipt_id = r.id), 0)::text AS dispatched_weight_kg,
-            (r.received_weight_kg - COALESCE((SELECT SUM(dl.dispatched_weight_kg)
+            (${EFFECTIVE_RECEIPT_WEIGHT_SQL} - COALESCE((SELECT SUM(dl.dispatched_weight_kg)
                 FROM public.commodity_store_dispatch_lines dl WHERE dl.receipt_id = r.id), 0))::text AS available_weight_kg
         FROM public.commodity_store_receipts r
         JOIN public.commodity_stores s ON s.id = r.store_id
