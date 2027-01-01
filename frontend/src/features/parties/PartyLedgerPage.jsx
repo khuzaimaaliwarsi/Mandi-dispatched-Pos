@@ -64,13 +64,21 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
     const p = statement.party;
     const rMeta = LEDGER_ROLES.find((r) => r.internalType === p.type);
     const rLabel = rMeta ? rMeta.label : p.type;
+    const formatWeightBag = (ev) => {
+      if (!ev.weightKg) return '—';
+      const showBag = ev.entryQty && ev.entryUnit && !/^kg$/i.test(String(ev.entryUnit).trim());
+      if (!showBag) return formatKg(ev.weightKg);
+      const qtyLabel = Number(ev.entryQty).toLocaleString('en-US', { maximumFractionDigits: 2 });
+      return `${formatKg(ev.weightKg)} (${qtyLabel} × ${ev.entryUnit})`;
+    };
     const rows = [
-      ['—', '—', '—', 'Balance forward', 0, 0, statement.balanceForwardLabel, '—'],
+      ['—', '—', '—', '—', 'Balance forward', 0, 0, statement.balanceForwardLabel, '—'],
       ...statement.events.map((ev) => [
         ev.date,
-        ev.displayRef || ev.ref,
         ev.displayDocRef || ev.docRef,
-        ev.desc,
+        ev.truckRegistration || ev.truck || '—',
+        formatWeightBag(ev),
+        ev.expenseDetail ? `${ev.desc} (${ev.expenseDetail})` : ev.desc,
         Number(ev.dr || 0),
         Number(ev.cr || 0),
         ev.runningLabel,
@@ -103,8 +111,9 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
       ],
       headers: [
         'Date',
-        'Reference',
         'Invoice / Bill No.',
+        'Truck No.',
+        'Weight / Bag',
         'Description',
         'Debit',
         'Credit',
@@ -116,14 +125,15 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
         'Total',
         '',
         '',
+        '',
         'Closing balance',
         Number(statement.periodDebit || 0),
         Number(statement.periodCredit || 0),
         statement.closingLabel,
         Number(statement.totalCurrentDue || 0),
       ],
-      numericColumns: [4, 5, 6, 7],
-      moneyColumns: [4, 5, 7],
+      numericColumns: [5, 6, 7, 8],
+      moneyColumns: [5, 6, 8],
       footnote:
         'Chronological party statement including opening balance, billed documents, credits, and settlements.',
     };
