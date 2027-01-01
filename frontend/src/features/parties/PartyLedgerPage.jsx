@@ -64,12 +64,24 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
     const p = statement.party;
     const rMeta = LEDGER_ROLES.find((r) => r.internalType === p.type);
     const rLabel = rMeta ? rMeta.label : p.type;
+    const formatBagSubtext = (ev) => {
+      if (!ev.weightKg) return null;
+      const showBag = ev.entryQty && ev.entryUnit && !/^kg$/i.test(String(ev.entryUnit).trim());
+      if (!showBag) return null;
+      const qtyLabel = Number(ev.entryQty).toLocaleString('en-US', { maximumFractionDigits: 2 });
+      const unitMatch = String(ev.entryUnit).trim().match(/^(\d+(?:\.\d+)?)\s*kg\s*(.+)?$/i);
+      if (unitMatch) {
+        const wLabel = Number(ev.weightKg).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        const perUnit = Number(unitMatch[1]).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        const unitName = (unitMatch[2] || 'Units').trim();
+        return `${wLabel} ÷ ${perUnit} = ${qtyLabel} ${unitName}`;
+      }
+      return `${qtyLabel} × ${ev.entryUnit}`;
+    };
     const formatWeightBag = (ev) => {
       if (!ev.weightKg) return '—';
-      const showBag = ev.entryQty && ev.entryUnit && !/^kg$/i.test(String(ev.entryUnit).trim());
-      if (!showBag) return formatKg(ev.weightKg);
-      const qtyLabel = Number(ev.entryQty).toLocaleString('en-US', { maximumFractionDigits: 2 });
-      return `${formatKg(ev.weightKg)} (${qtyLabel} × ${ev.entryUnit})`;
+      const subtext = formatBagSubtext(ev);
+      return subtext ? `${formatKg(ev.weightKg)} (${subtext})` : formatKg(ev.weightKg);
     };
     const rows = [
       ['—', '—', '—', '—', 'Balance forward', 0, 0, statement.balanceForwardLabel, '—'],
@@ -196,10 +208,14 @@ export function PartyLedgerPage({ partyId: propPartyId, embedded = false } = {})
         const showBag = entryQty && entryUnit && !/^kg$/i.test(String(entryUnit).trim());
         if (!showBag) return formatKg(weightKg);
         const qtyLabel = Number(entryQty).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        const unitMatch = String(entryUnit).trim().match(/^(\d+(?:\.\d+)?)\s*kg\s*(.+)?$/i);
+        const subtext = unitMatch
+          ? `${Number(weightKg).toLocaleString('en-US', { maximumFractionDigits: 2 })} ÷ ${Number(unitMatch[1]).toLocaleString('en-US', { maximumFractionDigits: 2 })} = ${qtyLabel} ${(unitMatch[2] || 'Units').trim()}`
+          : `${qtyLabel} × ${entryUnit}`;
         return (
           <div className="leading-tight whitespace-nowrap">
             <div>{formatKg(weightKg)}</div>
-            <div className="text-[11px] text-slate-500">{qtyLabel} × {entryUnit}</div>
+            <div className="text-[11px] text-slate-500">{subtext}</div>
           </div>
         );
       },
