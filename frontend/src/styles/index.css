@@ -28,4 +28,23 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Hide duplicate native horizontal scrollbar when HorizontalScrollDock is active */
+  [data-scroll-container='true'] {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  [data-scroll-container='true']::-webkit-scrollbar {
+    display: none;
+  }
+
+  [role='dialog'] [data-scroll-container='true'] {
+    scrollbar-width: thin;
+    -ms-overflow-style: auto;
+  }
+
+  [role='dialog'] [data-scroll-container='true']::-webkit-scrollbar {
+    display: block;
+  }
 }
