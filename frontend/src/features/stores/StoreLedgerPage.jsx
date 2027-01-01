@@ -36,11 +36,6 @@ export function StoreLedgerDirectory() {
   const columns = [
     { accessorKey: 'name', header: 'Store', cell: ({ row }) => <Button onClick={() => navigate('/ledgers/stores/' + row.original.id)}>{row.original.name}</Button> },
     { accessorKey: 'location', header: 'Location', cell: ({ row }) => row.original.location || '—' },
-    ...[['truck_numbers','Truck No'],['lot_numbers','Lot No'],['commodities','Commodity'],['varieties','Variety']].map(([key, header]) => ({
-      accessorKey: key, header, cell: ({ row }) => key === 'truck_numbers' && row.original[key]
-        ? <div className="whitespace-nowrap">{row.original[key].split(',').map(truck => <div key={truck.trim()}>{truck.trim()}</div>)}</div>
-        : row.original[key] || '—'
-    })),
     ...[['stock_in_bags','Bags In'],['truck_out_bags','Bags Out'],['available_bags','Bags Remaining']].map(([key, header]) => ({
       accessorKey: key, header, meta: { numeric: true }, cell: ({ row }) => row.original[key] == null ? 'Uncounted' : Number(row.original[key]).toLocaleString('en-PK')
     })),
