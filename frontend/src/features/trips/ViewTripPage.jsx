@@ -747,9 +747,10 @@ export function ViewTripPage() {
         open={unlockOpen}
         onOpenChange={setUnlockOpen}
         tripCode={trip.code || trip.display_code}
-        onUnlocked={(editAuth) =>
-          navigate(`/trips/${trip.id}/edit`, { state: { editAuth } })
-        }
+        onUnlocked={(editAuth) => {
+          setUnlockOpen(false);
+          navigate(`/trips/${trip.id}/edit`, { state: { editAuth } });
+        }}
       />
 
       <ConfirmAction

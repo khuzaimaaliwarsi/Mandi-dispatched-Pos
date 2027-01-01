@@ -141,7 +141,7 @@ export function SaafiBikriPage() {
         </p>
         <div className="flex gap-2 mt-4">
           <Button onClick={() => navigate('/trips')}>Back to trips</Button>
-          <Button variant="primary" onClick={() => navigate(`/trips/${trip.id}/edit`)}>
+          <Button variant="primary" onClick={() => navigate(`/trips/${trip.id}/edit?step=info`)}>
             Edit Trip Information
           </Button>
         </div>

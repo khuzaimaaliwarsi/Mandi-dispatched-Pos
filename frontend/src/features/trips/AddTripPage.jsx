@@ -193,6 +193,11 @@ export function AddTripPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [editAuth, setEditAuth] = useState(() => location.state?.editAuth || null);
+  const requestedStep = new URLSearchParams(location.search).get('step');
+  const initialStepIndex = Math.max(
+    0,
+    STEPS.findIndex((s) => s.key === requestedStep)
+  );
 
   const { data: existingTrip, isLoading: loadingExisting, error: loadError } = useQuery({
     queryKey: ['trips', 'detail', tripId],
@@ -245,16 +250,17 @@ export function AddTripPage() {
       existingTrip={existingTrip}
       editAuth={editAuth}
       initialDraft={buildInitialDraft(existingTrip)}
+      initialStepIndex={initialStepIndex}
     />
   );
 }
 
-function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip, editAuth }) {
+function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip, editAuth, initialStepIndex = 0 }) {
   const [existingTrip] = useState(loadedTrip);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [stepIndex, setStepIndex] = useState(0);
+  const [stepIndex, setStepIndex] = useState(initialStepIndex);
   const [errorMsg, setErrorMsg] = useState('');
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [addStoreOpen, setAddStoreOpen] = useState(false);

@@ -35,7 +35,6 @@ export function TripEditUnlockDialog({ open, onOpenChange, tripCode, onUnlocked 
       const res = await erpService.auth.verifyCredentials({ username: trimmed, password });
       const creds = { username: trimmed, password, user: res.user };
       setPassword('');
-      onOpenChange(false);
       onUnlocked(creds);
     } catch (err) {
       setError(err?.message || 'Invalid username/email or password.');
