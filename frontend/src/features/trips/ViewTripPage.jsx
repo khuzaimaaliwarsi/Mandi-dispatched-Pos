@@ -92,6 +92,12 @@ export function ViewTripPage() {
     const baseAmt = g.origPurchaseAmount != null ? toFixed2(g.origPurchaseAmount) : calc.purchaseAmount;
     const baseQty = g.origEntryQty != null ? { ...g, entryQty: g.origEntryQty, entryUnit: g.origEntryUnit || g.entryUnit } : g;
     const baseWeight = g.origWeightKg != null ? g.origWeightKg : calc.weightKg;
+    const baseRate = g.origEntryRate ?? g.entryRate;
+    const baseUnit = g.origEntryUnit || g.entryUnit || 'KG';
+    const rateText =
+      baseRate != null && baseRate !== '' && Number(baseRate) > 0
+        ? ` · @ Rs. ${formatPkr(baseRate)} / ${baseUnit}`
+        : '';
     const paid = sumBy(g.payments || [], (p) => (p.reversed ? 0 : p.amount || 0));
     const due = sub(baseAmt, paid);
     costRows.push({
@@ -99,7 +105,7 @@ export function ViewTripPage() {
       category: 'Supplier',
       party: g.supplier || 'Cash Supplier',
       anonymous: Boolean(g.anonymous),
-      particulars: formatPurchaseParticulars(baseQty, baseWeight),
+      particulars: `${formatPurchaseParticulars(baseQty, baseWeight)}${rateText}`,
       amount: baseAmt,
       paid: toFixed2(paid),
       due: toFixed2(due),

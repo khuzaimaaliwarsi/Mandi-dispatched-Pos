@@ -4,6 +4,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { MoneyCell } from '@/components/shared/MoneyCell';
 import { formatKg } from '@/domain/storeLedger.mjs';
 import { D, toFixed2 } from '@/domain/money';
+import { formatPkr } from '@/lib/formatters';
 import { calcPurchaseLine } from '@/domain/trips';
 import { isManualBrokerage } from '@/domain/tripBrokerage.mjs';
 
@@ -83,9 +84,13 @@ export function EntityDetailsDialog({ entity, onClose }) {
         const baseWeight = g.origWeightKg ?? calc.weightKg;
         const qtyLabel = Number(g.origEntryQty ?? g.entryQty ?? baseWeight).toLocaleString('en-US', { maximumFractionDigits: 2 });
         const baseUnit = g.origEntryUnit || g.entryUnit || 'KG';
+        const baseRate = g.origEntryRate ?? g.entryRate;
+        const rateText = baseRate != null && baseRate !== '' && Number(baseRate) > 0
+          ? ` · @ Rs. ${formatPkr(baseRate)} / ${baseUnit}`
+          : '';
         partyLines.push({
           category: 'Supplier',
-          particulars: `${g.commodity} — ${qtyLabel} × ${baseUnit} (${formatKg(baseWeight)})`,
+          particulars: `${g.commodity} — ${qtyLabel} × ${baseUnit} (${formatKg(baseWeight)})${rateText}`,
           amount: toFixed2(amt),
           paid: toFixed2(paid),
           outstanding: toFixed2(amt.minus(paid).minus(credit)),
@@ -167,6 +172,13 @@ export function EntityDetailsDialog({ entity, onClose }) {
                 ? `${Number(rev.newEntryQty).toLocaleString('en-US', { maximumFractionDigits: 2 })} × ${rev.unitLabel} `
                 : '';
             adjParticulars = `${rev.displayCode} · ${qtyText}(${formatKg(rev.newWeightKg)})`;
+          }
+          if (rev.newEntryRate != null) {
+            const adjRate =
+              rev.oldEntryRate != null && !D(rev.oldEntryRate).eq(D(rev.newEntryRate))
+                ? `Rate ${formatPkr(rev.oldEntryRate)} → ${formatPkr(rev.newEntryRate)}`
+                : `Rate ${formatPkr(rev.newEntryRate)}`;
+            adjParticulars = `${adjParticulars} · ${adjRate}`;
           }
           partyLines.push({
             category,
