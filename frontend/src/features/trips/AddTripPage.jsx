@@ -257,6 +257,7 @@ export function AddTripPage() {
 
 function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, existingTrip: loadedTrip, editAuth, initialStepIndex = 0 }) {
   const [existingTrip] = useState(loadedTrip);
+  const isStoreDispatch = Boolean(isEdit && existingTrip?.storeDispatch);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -508,6 +509,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
     }
     if (idx === 0) {
       if (!draft.goods.length) {
+        if (isStoreDispatch) return true;
         setErrorMsg('Add at least one commodity purchase line.');
         return false;
       }
@@ -889,24 +891,76 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
       {stepIndex === 0 && (
         <SectionPanel
           title="01 — Supplier & Commodity Purchase"
-          subtitle="Enter total purchased weight in KG and rate per selected unit. Equivalent units and amount are calculated automatically."
+          subtitle={
+            isStoreDispatch
+              ? 'Linked to the original At Store purchase. Edit RD, notes, or add trip expenses on the other steps.'
+              : 'Enter total purchased weight in KG and rate per selected unit. Equivalent units and amount are calculated automatically.'
+          }
           actions={
-            <Button
-              variant="primary"
-              disabled={isEdit && existingTrip.status === 'Closed'}
-              size="sm"
-              onClick={() =>
-                setDraft((prev) => ({
-                  ...prev,
-                  goods: [...prev.goods, createEmptyGoodLine(units[0])],
-                }))
-              }
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Commodity Line</span>
-            </Button>
+            !isStoreDispatch && (
+              <Button
+                variant="primary"
+                disabled={isEdit && existingTrip.status === 'Closed'}
+                size="sm"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    goods: [...prev.goods, createEmptyGoodLine(units[0])],
+                  }))
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Commodity Line</span>
+              </Button>
+            )
           }
         >
+          {isStoreDispatch && !draft.goods.length ? (
+            <div className="rounded-[8px] border border-[var(--erp-border)] bg-[#fafbfd] p-4 space-y-3 text-[12.5px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[var(--erp-ink)]">
+                    Store Dispatch · {existingTrip.storeDispatch.dispatchCode}
+                  </div>
+                  <div className="text-[var(--erp-muted)]">
+                    Source purchase remains on <strong>{existingTrip.storeDispatch.sourceTripCode}</strong> (no duplicate supplier bill on this truck).
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => navigate(`/trips/${existingTrip.storeDispatch.sourceTripId}`)}
+                >
+                  View {existingTrip.storeDispatch.sourceTripCode}
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-[var(--erp-border)]">
+                <div>
+                  <div className="text-[11px] text-[var(--erp-muted)]">Store</div>
+                  <div className="font-medium">{existingTrip.storeDispatch.storeName}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--erp-muted)]">Commodity / Variety</div>
+                  <div className="font-medium">
+                    {existingTrip.storeDispatch.commodity}
+                    {existingTrip.storeDispatch.variety ? ` (${existingTrip.storeDispatch.variety})` : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--erp-muted)]">Lot No / Load</div>
+                  <div className="font-medium">
+                    {existingTrip.storeDispatch.lotNumber || '—'} ·{' '}
+                    {existingTrip.storeDispatch.actualLoadedBags} Bags ({existingTrip.storeDispatch.dispatchedWeightKg} KG)
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--erp-muted)]">Allocated Cost</div>
+                  <div className="font-medium tabular-nums">
+                    Rs. {formatPkr(add(existingTrip.storeDispatch.allocatedMaterialCost, existingTrip.storeDispatch.allocatedOverheadCost))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="space-y-4">
             {draft.goods.map((g, idx) => {
               const calc = calcPurchaseLine(g);
@@ -1128,6 +1182,7 @@ function TripWizardForm({ tripId, isEdit, lockRegistrationDate, initialDraft, ex
               );
             })}
           </div>
+          )}
         </SectionPanel>
       )}
 
