@@ -23,8 +23,41 @@ export async function listParties(dbPool, { role = '', active = '', search = '' 
     const res = await dbPool.query(
         `SELECT p.id, p.name, p.business, p.phone, p.address, p.ledger_role, p.active, p.created_at
          FROM public.parties p
+         LEFT JOIN LATERAL (
+           SELECT MAX(ev.event_at) AS last_event_at,
+                  MAX(ev.posting_seq) AS last_posting_seq
+           FROM (
+             SELECT e.recorded_at AS event_at, e.posting_seq
+             FROM public.obligations o
+             JOIN public.posting_events e ON e.id = o.origin_event_id
+             WHERE o.party_id = p.id
+             UNION ALL
+             SELECT e.recorded_at AS event_at, e.posting_seq
+             FROM public.obligations o
+             JOIN public.voucher_allocations a ON a.obligation_id = o.id
+             JOIN public.posting_events e ON e.document_id = a.voucher_id
+             WHERE o.party_id = p.id
+               AND e.event_kind IN ('VOUCHER_PAYMENT','VOUCHER_RECEIPT','VOUCHER_REVERSAL')
+             UNION ALL
+             SELECT e.recorded_at AS event_at, e.posting_seq
+             FROM public.obligations o
+             JOIN public.obligation_credits c ON c.obligation_id = o.id
+             JOIN public.posting_events e ON e.id = c.credit_event_id
+             WHERE o.party_id = p.id
+             UNION ALL
+             SELECT e.recorded_at AS event_at, e.posting_seq
+             FROM public.vouchers v
+             JOIN public.sale_voids sv ON sv.refund_voucher_id = v.document_id
+             JOIN public.posting_events e ON e.document_id = sv.document_id
+             WHERE v.party_id = p.id
+               AND e.event_kind IN ('POS_SALE_VOID','SAAFI_BIKRI_VOID')
+           ) ev
+         ) act ON TRUE
          ${where}
-         ORDER BY p.created_at DESC, p.name ASC`,
+         ORDER BY GREATEST(p.created_at, COALESCE(act.last_event_at, p.created_at)) DESC,
+                  COALESCE(act.last_posting_seq, 0) DESC,
+                  p.created_at DESC,
+                  p.name ASC`,
         params
     );
     return res.rows;
