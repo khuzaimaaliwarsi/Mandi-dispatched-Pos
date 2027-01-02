@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { erpService } from '@/services';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { AppShell } from '@/layouts/AppShell';
@@ -118,15 +118,16 @@ const DocumentPreviewPage = lazyPage(
 
 function AuthGate({ children }) {
   const location = useLocation();
+  const queryClient = useQueryClient();
   useEffect(() => {
     const recheckRestoredPage = (event) => {
       if (event.persisted && window.location.pathname !== '/login') {
-        window.location.reload();
+        queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
       }
     };
     window.addEventListener('pageshow', recheckRestoredPage);
     return () => window.removeEventListener('pageshow', recheckRestoredPage);
-  }, []);
+  }, [queryClient]);
   const { data, isLoading, isError } = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: () => erpService.auth.me(),
@@ -148,6 +149,7 @@ export default function App() {
         defaultOptions: {
           queries: {
             staleTime: 30_000,
+            refetchOnWindowFocus: false,
             retry: false,
           },
         },
