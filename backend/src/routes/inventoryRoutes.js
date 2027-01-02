@@ -97,6 +97,14 @@ const issueSchema = z.object({
     idempotencyKey: z.string().trim().min(1).max(120).optional()
 });
 
+const updateItemSchema = z.object({
+    name: z.string().trim().min(1, 'Item name is required').max(120),
+    capacityKg: openingDecimal(6, 1e12).refine(v => Number(v) > 0, 'Capacity must be positive'),
+    rotationPolicy: z.enum(['FIFO', 'FEFO']),
+    retailPrice: openingDecimal(2, 1e16),
+    wholesalePrice: openingDecimal(2, 1e16)
+});
+
 export function createInventoryRouter({ dbPool = pool } = {}) {
     const router = Router();
 
@@ -107,6 +115,66 @@ export function createInventoryRouter({ dbPool = pool } = {}) {
                 return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid asOfDate; expected YYYY-MM-DD' } });
             }
             return res.json({ items: await readInventoryItems(dbPool, { asOfDate }) });
+        } catch (err) {
+            return next(err);
+        }
+    });
+
+    router.patch('/items/:id', validateBody(updateItemSchema), async (req, res, next) => {
+        try {
+            const itemId = req.params.id;
+            if (!z.string().uuid().safeParse(itemId).success) {
+                throw new ValidationError('Invalid item ID');
+            }
+            const { name, capacityKg, rotationPolicy, retailPrice, wholesalePrice } = req.validatedBody;
+            const item = await withTransaction(async (client) => {
+                const existingRes = await client.query(
+                    `SELECT id, name, capacity_kg, rotation_policy, retail_price, wholesale_price, active
+                     FROM public.bardana_items WHERE id = $1 FOR UPDATE`,
+                    [itemId]
+                );
+                if (!existingRes.rows.length) {
+                    throw new ValidationError('Bardana item not found');
+                }
+                const prev = existingRes.rows[0];
+                const dup = await client.query(
+                    `SELECT id FROM public.bardana_items WHERE lower(name) = lower($1) AND capacity_kg = $2 AND id <> $3 LIMIT 1`,
+                    [name, capacityKg, itemId]
+                );
+                if (dup.rows.length) {
+                    throw new ConflictError('ITEM_EXISTS', 'Another Bardana item with this name and capacity already exists.');
+                }
+                const updatedRes = await client.query(
+                    `UPDATE public.bardana_items
+                     SET name = $1,
+                         capacity_kg = $2,
+                         rotation_policy = $3,
+                         retail_price = $4,
+                         wholesale_price = $5
+                     WHERE id = $6
+                     RETURNING id, name, capacity_kg, rotation_policy, current_purchase_cost, retail_price, wholesale_price, active`,
+                    [name, capacityKg, rotationPolicy, retailPrice, wholesalePrice, itemId]
+                );
+                await recordAuditEvent(client, {
+                    actorUserId: req.user.id,
+                    action: 'BARDANA_ITEM_UPDATE',
+                    targetEntity: 'bardana_items',
+                    targetId: itemId,
+                    requestId: req.requestId,
+                    safeChangeSummary: {
+                        before: {
+                            name: prev.name,
+                            capacityKg: prev.capacity_kg,
+                            rotationPolicy: prev.rotation_policy,
+                            retailPrice: prev.retail_price,
+                            wholesalePrice: prev.wholesale_price
+                        },
+                        after: { name, capacityKg, rotationPolicy, retailPrice, wholesalePrice }
+                    }
+                });
+                return updatedRes.rows[0];
+            }, { dbPool });
+            return res.json({ item });
         } catch (err) {
             return next(err);
         }

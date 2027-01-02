@@ -15,6 +15,7 @@ import { OpeningStockDialog } from './OpeningStockDialog';
 import { StockOutDialog } from './StockOutDialog';
 import { StockTallyDialog } from './StockTallyDialog';
 import { SupplierReturnDialog } from './SupplierReturnDialog';
+import { EditBardanaItemDialog } from './EditBardanaItemDialog';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,6 +31,7 @@ export function BardanaInventoryPage() {
   const [stockOutItem, setStockOutItem] = useState(null);
   const [tallyItem, setTallyItem] = useState(null);
   const [returnItem, setReturnItem] = useState(null);
+  const [editItem, setEditItem] = useState(null);
   const [batchesItem, setBatchesItem] = useState(null);
   const [movementsItem, setMovementsItem] = useState(null);
 
@@ -124,6 +126,9 @@ export function BardanaInventoryPage() {
             <Button size="sm" onClick={() => setTallyItem(it)}>
               Tally
             </Button>
+            <Button size="sm" onClick={() => setEditItem(it)}>
+              Edit
+            </Button>
             <Button size="sm" onClick={() => setBatchesItem(it)}>
               View Batches
             </Button>
@@ -214,6 +219,12 @@ export function BardanaInventoryPage() {
         item={returnItem}
         open={Boolean(returnItem)}
         onOpenChange={(o) => !o && setReturnItem(null)}
+      />
+      <EditBardanaItemDialog
+        key={editItem?.id || 'edit'}
+        item={editItem}
+        open={Boolean(editItem)}
+        onOpenChange={(o) => !o && setEditItem(null)}
       />
       <StockBatchesDialog
         item={batchesItem}

@@ -297,6 +297,10 @@ export const erpApi = {
       apiRequest(`/api/v1/inventory/items${qs(asDateParam(asOfDate))}`).then((r) =>
         r.items.map(mapItem)
       ),
+    updateItem: (id, payload) =>
+      apiRequest(`/api/v1/inventory/items/${id}`, { method: 'PATCH', body: payload }).then((r) =>
+        mapItem(r.item)
+      ),
     opening: (payload) =>
       apiRequest('/api/v1/inventory/openings', { method: 'POST', body: payload }).then(
         (r) => r.opening
