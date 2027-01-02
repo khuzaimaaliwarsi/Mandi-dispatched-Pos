@@ -23,7 +23,7 @@ export function LoginPage() {
     queryFn: () => erpService.auth.getBranding(),
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const name = DEFAULT_NAME;

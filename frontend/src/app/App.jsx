@@ -120,7 +120,9 @@ function AuthGate({ children }) {
   const location = useLocation();
   useEffect(() => {
     const recheckRestoredPage = (event) => {
-      if (event.persisted) window.location.reload();
+      if (event.persisted && window.location.pathname !== '/login') {
+        window.location.reload();
+      }
     };
     window.addEventListener('pageshow', recheckRestoredPage);
     return () => window.removeEventListener('pageshow', recheckRestoredPage);
